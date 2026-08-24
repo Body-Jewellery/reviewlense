@@ -201,11 +201,15 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ locations: locationList }),
       });
-      const data = await response.json() as { reviews?: Review[]; syncedAt?: string; error?: string };
+      const data = await response.json() as { reviews?: Review[]; locations?: Studio[]; syncedAt?: string; error?: string };
       if (!response.ok) throw new Error(data.error || "Google sync failed.");
       const nextReviews = data.reviews || [];
       const syncedAt = data.syncedAt || new Date().toISOString();
       setReviewList(nextReviews);
+      if (data.locations?.length) {
+        setLocationList(data.locations);
+        window.localStorage.setItem("reviewlens-location-list-v3", JSON.stringify(data.locations));
+      }
       setLastSynced(syncedAt);
       window.localStorage.setItem("reviewlens-review-list", JSON.stringify(nextReviews));
       window.localStorage.setItem("reviewlens-last-synced", syncedAt);
@@ -237,7 +241,7 @@ export default function Home() {
       <main className="main-content">
         <header className="topbar"><div><p className="eyebrow">MONDAY, 24 AUGUST 2026</p><h1>Good morning, Hemant <span>✦</span></h1></div><div className="top-actions"><div className="notification-wrap"><button className="icon-button" title="Notifications" onClick={() => setShowNotifications(!showNotifications)}>◌<i /></button>{showNotifications && <div className="notification-popover"><b>No new notifications</b><span>Everything is caught up.</span></div>}</div><button className="secondary-button" onClick={exportCsv}>↓ Export CSV</button><button className="primary-button" onClick={() => setShowAdd(true)}><span>+</span> Add location</button></div></header>
 
-        {showNotice && !liveMode && <section className="notice"><span className="notice-icon">i</span><div><b>Preview mode: sample reviews are shown</b><p>Add a Places API key to track public reviews from businesses you do not manage.</p></div><button className="notice-action" onClick={syncReviews}>Sync public reviews <span>→</span></button><button className="close-notice" onClick={() => setShowNotice(false)}>×</button></section>}
+        {showNotice && !liveMode && <section className="notice"><span className="notice-icon">i</span><div><b>Preview mode: sample reviews are shown</b><p>Connect the Google account that manages Tish Lyon to load all five branch locations and their reviews.</p></div><button className="notice-action" onClick={() => setShowConnect(true)}>Connect Google <span>→</span></button><button className="close-notice" onClick={() => setShowNotice(false)}>×</button></section>}
 
         {showAdd && <section className="add-panel"><div><b>Add a Google location</b><p>Paste a Google Maps business profile link. ReviewLens extracts the business name automatically.</p></div><input value={url} onChange={(event) => setUrl(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addLocation()} placeholder="https://www.google.com/maps/place/..." /><button className="primary-button" onClick={addLocation}>Add location</button><button className="close-notice" onClick={() => setShowAdd(false)}>×</button></section>}
 

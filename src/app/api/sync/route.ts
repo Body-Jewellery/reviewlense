@@ -21,50 +21,17 @@ function topicsFor(text: string) {
   return topics;
 }
 
-type PublicLocation = { name: string; business?: string; url?: string };
-
-export async function POST(request: Request) {
-  const session = await googleSession();
-  if (!session && process.env.GOOGLE_MAPS_API_KEY) {
-    let body: { locations?: PublicLocation[] };
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid sync request." }, { status: 400 });
-    }
-    const reviews = [];
-    for (const location of body.locations || []) {
-      const searchResponse = await fetch("https://places.googleapis.com/v1/places:searchText", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API_KEY, "X-Goog-FieldMask": "places.id,places.displayName,places.googleMapsUri" },
-        body: JSON.stringify({ textQuery: `${location.business || "Tish Lyon"} ${location.name}`, languageCode: "en" }),
-        cache: "no-store",
-      });
-      if (!searchResponse.ok) {
-        const detail = await searchResponse.text();
-        return NextResponse.json({ error: `Public Google Places search failed for ${location.name}.`, detail: detail.slice(0, 500) }, { status: searchResponse.status });
-      }
-      const data = await searchResponse.json() as { places?: Array<{ id?: string; displayName?: { text?: string }; googleMapsUri?: string }> };
-      const place = data.places?.[0];
-      if (!place?.id) continue;
-      const detailsResponse = await fetch(`https://places.googleapis.com/v1/places/${place.id}`, {
-        headers: { "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API_KEY, "X-Goog-FieldMask": "displayName,googleMapsUri,reviews" },
-        cache: "no-store",
-      });
-      if (!detailsResponse.ok) {
-        const detail = await detailsResponse.text();
-        return NextResponse.json({ error: `Google Places found ${location.name}, but could not read its public reviews.`, detail: detail.slice(0, 500) }, { status: detailsResponse.status });
-      }
-      const details = await detailsResponse.json() as { displayName?: { text?: string }; googleMapsUri?: string; reviews?: Array<{ name?: string; rating?: number; text?: { text?: string }; publishTime?: string; authorAttribution?: { displayName?: string } }> };
-      for (const review of details.reviews || []) {
-        const text = review.text?.text || "";
-        const studio = details.displayName?.text || place.displayName?.text || location.name;
-        reviews.push({ id: review.name || `${place.id}-${review.publishTime}`, studio, initials: studio.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase(), author: review.authorAttribution?.displayName || "Google reviewer", date: review.publishTime ? new Date(review.publishTime).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "Recently", rating: review.rating || 0, text, sentiment: sentimentFor(text), topics: topicsFor(text), googleMapsUrl: details.googleMapsUri || place.googleMapsUri || location.url || "" });
-      }
-    }
-    return NextResponse.json({ reviews, syncedAt: new Date().toISOString(), source: "public-places" });
+function branchName(title: string) {
+  const lower = title.toLowerCase();
+  for (const branch of ["Oxford Street", "Liverpool", "Bluewater", "Trafford", "Edinburgh"]) {
+    if (lower.includes(branch.toLowerCase())) return branch;
   }
-  if (!session) return NextResponse.json({ error: "Add GOOGLE_MAPS_API_KEY to track public businesses, or connect a managed Business Profile account." }, { status: 401 });
+  return title;
+}
+
+export async function POST() {
+  const session = await googleSession();
+  if (!session) return NextResponse.json({ error: "Connect the Google account that manages Tish Lyon before syncing." }, { status: 401 });
 
   let accessToken = session.accessToken;
   if (session.expiresAt < Date.now() + 60_000 && session.refreshToken) {
@@ -82,22 +49,32 @@ export async function POST(request: Request) {
   if (!accountsResponse.ok) return NextResponse.json({ error: "Google could not return your Business Profile accounts. Check that Business Profile API access is enabled." }, { status: accountsResponse.status });
   const accounts = await accountsResponse.json() as { accounts?: Array<{ name?: string }> };
   const reviews = [];
+  const locations = [];
   for (const account of accounts.accounts || []) {
     if (!account.name) continue;
     const locationsResponse = await fetch(`https://mybusinessbusinessinformation.googleapis.com/v1/${account.name}/locations?pageSize=100&readMask=name,title,metadata,storeCode`, { headers, cache: "no-store" });
     if (!locationsResponse.ok) continue;
-    const locations = await locationsResponse.json() as { locations?: Array<{ name?: string; title?: string; metadata?: { mapsUri?: string } }> };
-    for (const location of locations.locations || []) {
+    const locationData = await locationsResponse.json() as { locations?: Array<{ name?: string; title?: string; metadata?: { mapsUri?: string } }> };
+    for (const location of locationData.locations || []) {
       if (!location.name) continue;
-      const reviewsResponse = await fetch(`https://mybusiness.googleapis.com/v4/${location.name}/reviews?pageSize=50&orderBy=updateTime%20desc`, { headers, cache: "no-store" });
-      if (!reviewsResponse.ok) continue;
-      const reviewData = await reviewsResponse.json() as { reviews?: Array<{ name?: string; starRating?: string; comment?: string; createTime?: string; updateTime?: string; reviewer?: { displayName?: string } }> };
-      for (const review of reviewData.reviews || []) {
+      let pageToken = "";
+      let totalReviewCount = 0;
+      let averageRating = 0;
+      do {
+        const query = new URLSearchParams({ pageSize: "50", orderBy: "updateTime desc" });
+        if (pageToken) query.set("pageToken", pageToken);
+        const reviewsResponse = await fetch(`https://mybusiness.googleapis.com/v4/${location.name}/reviews?${query}`, { headers, cache: "no-store" });
+        if (!reviewsResponse.ok) return NextResponse.json({ error: `Google could not load reviews for ${location.title || location.name}.` }, { status: reviewsResponse.status });
+        const reviewData = await reviewsResponse.json() as { reviews?: Array<{ name?: string; starRating?: string; comment?: string; updateTime?: string; reviewer?: { displayName?: string } }>; averageRating?: number; totalReviewCount?: number; nextPageToken?: string };
+        totalReviewCount = reviewData.totalReviewCount || totalReviewCount;
+        averageRating = reviewData.averageRating || averageRating;
+        pageToken = reviewData.nextPageToken || "";
+        for (const review of reviewData.reviews || []) {
         const text = review.comment || "";
         const rating = ({ ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 } as Record<string, number>)[review.starRating || ""] || 0;
-        reviews.push({
+          reviews.push({
           id: review.name || `${location.name}-${review.updateTime}`,
-          studio: location.title || "Google Business Profile location",
+          studio: branchName(location.title || "Google Business Profile location"),
           initials: (location.title || "GB").split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase(),
           author: review.reviewer?.displayName || "Google reviewer",
           date: review.updateTime ? new Date(review.updateTime).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "Recently",
@@ -106,10 +83,12 @@ export async function POST(request: Request) {
           sentiment: sentimentFor(text),
           topics: topicsFor(text),
           googleMapsUrl: location.metadata?.mapsUri || "",
-        });
-      }
+          });
+        }
+      } while (pageToken);
+      locations.push({ name: branchName(location.title || "Tish Lyon location"), count: totalReviewCount, averageRating, tone: "coral", business: "Tish Lyon", url: location.metadata?.mapsUri || "" });
     }
   }
 
-  return NextResponse.json({ reviews, syncedAt: new Date().toISOString() });
+  return NextResponse.json({ reviews, locations, syncedAt: new Date().toISOString(), source: "business-profile" });
 }
