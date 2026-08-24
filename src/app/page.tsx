@@ -29,9 +29,14 @@ const defaultStudios = [
 
 type Studio = { name: string; count: number; tone: string; url?: string };
 
+function extractArtistMentions(text: string) {
+  const matches = [...text.matchAll(/\b(?:with|by|thanks to|shout[- ]out to|because|as|when)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?|[A-Z]{2,})/g)];
+  const openingMatch = text.match(/^([A-Z][a-z]+|[A-Z]{2,})\s+was\s+(?:incredible|amazing|great|lovely|kind)/);
+  return [...new Set([...matches.map((match) => match[1]), ...(openingMatch ? [openingMatch[1]] : [])])];
+}
+
 function extractArtistMention(text: string) {
-  const match = text.match(/\b(?:with|by|thanks to|shout[- ]out to)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/) || text.match(/^([A-Z][a-z]+)\s+was\s+(?:incredible|amazing|great|lovely)/);
-  return match?.[1];
+  return extractArtistMentions(text).join(", ");
 }
 
 function studioNameFromUrl(value: string) {
@@ -99,19 +104,30 @@ export default function Home() {
 
   const visibleReviews = useMemo(() => reviewList.filter((review) => {
     const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
-    const filterMatch = activeFilter === "All reviews" || (activeFilter === "Priority" ? review.rating === 5 && Boolean(extractArtistMention(review.text)) : review.sentiment === activeFilter);
+    const filterMatch = activeFilter === "All reviews" || (activeFilter === "Priority" ? review.rating === 5 && extractArtistMentions(review.text).length > 0 : review.sentiment === activeFilter);
     return studioMatch && filterMatch;
   }), [activeFilter, activeStudio, reviewList]);
   const displayReviews = connected ? visibleReviews : previewReviews.filter((review) => {
     const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
-    return studioMatch && (activeFilter === "All reviews" || (activeFilter === "Priority" ? review.rating === 5 && Boolean(extractArtistMention(review.text)) : review.sentiment === activeFilter));
+    return studioMatch && (activeFilter === "All reviews" || (activeFilter === "Priority" ? review.rating === 5 && extractArtistMentions(review.text).length > 0 : review.sentiment === activeFilter));
   });
   const liveMode = connected || Boolean(lastSynced);
   const dataReviews = liveMode ? reviewList : previewReviews;
   const artistMentionReviews = dataReviews.filter((review) => {
     const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
-    return studioMatch && review.rating === 5 && Boolean(extractArtistMention(review.text));
+    return studioMatch && review.rating === 5 && extractArtistMentions(review.text).length > 0;
   });
+
+  function removeLocation(locationName: string) {
+    const nextLocations = locationList.filter((location) => location.name !== locationName);
+    const nextReviews = reviewList.filter((review) => review.studio !== locationName);
+    setLocationList(nextLocations);
+    setReviewList(nextReviews);
+    window.localStorage.setItem("reviewlens-location-list-v2", JSON.stringify(nextLocations));
+    window.localStorage.setItem("reviewlens-review-list", JSON.stringify(nextReviews));
+    setActiveStudio("All studios");
+    setToast(`${locationName} removed.`);
+  }
 
   function addLocation() {
     if (!url.includes("google.com/maps")) {
@@ -153,10 +169,10 @@ export default function Home() {
       ["record_type", "location", "customer", "date", "rating", "sentiment", "artist_name", "artist_mentioned", "reward_candidate", "topics", "review_text", "google_maps_url"],
       ...locationList.map((location) => ["location", location.name, "", "", "", "", "", "", "", "", "", location.url || ""]),
       ...reviewList.map((review) => {
-        const artist = extractArtistMention(review.text) || "";
-        return ["review", review.studio, review.author, review.date, String(review.rating), review.sentiment, artist, artist ? "Yes" : "No", artist && review.rating === 5 ? "Yes" : "No", review.topics.join("; "), review.text, ""];
+        const artists = extractArtistMentions(review.text);
+        return ["review", review.studio, review.author, review.date, String(review.rating), review.sentiment, artists.join("; "), artists.length ? "Yes" : "No", artists.length && review.rating === 5 ? "Yes" : "No", review.topics.join("; "), review.text, ""];
       }),
-      ...reviewList.filter((review) => review.rating === 5 && extractArtistMention(review.text)).map((review) => ["artist_mention", review.studio, review.author, review.date, String(review.rating), review.sentiment, extractArtistMention(review.text) || "", "Yes", "Yes", review.topics.join("; "), review.text, ""]),
+      ...reviewList.filter((review) => review.rating === 5 && extractArtistMentions(review.text).length).flatMap((review) => extractArtistMentions(review.text).map((artist) => ["artist_mention", review.studio, review.author, review.date, String(review.rating), review.sentiment, artist, "Yes", "Yes", review.topics.join("; "), review.text, ""])),
     ];
     const csv = rows.map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(",")).join("\n");
     const link = document.createElement("a");
@@ -207,7 +223,7 @@ export default function Home() {
         </nav>
         <div className="sidebar-label studio-label">Locations <span>{locationList.length}</span></div>
         <div className="studio-list">
-          {[defaultStudios[0], ...locationList].map((studio) => <button key={studio.name} onClick={() => setActiveStudio(studio.name)} className={`studio-item ${activeStudio === studio.name ? "selected" : ""}`}><span className={`studio-dot ${studio.tone}`} />{studio.name}<b>{studio.count}</b></button>)}
+          {[defaultStudios[0], ...locationList].map((studio) => <div className={`studio-row ${activeStudio === studio.name ? "selected" : ""}`} key={studio.name}><button onClick={() => setActiveStudio(studio.name)} className="studio-item"><span className={`studio-dot ${studio.tone}`} />{studio.name}<b>{studio.count}</b></button>{studio.name !== "All studios" && <button className="remove-studio" title={`Remove ${studio.name}`} onClick={() => removeLocation(studio.name)}>×</button>}</div>)}
         </div>
         <div className="sidebar-bottom"><button className="api-status" onClick={() => setShowConnect(true)}><span className={connected ? "connected-dot" : ""} /> Google connection <strong className={connected ? "connected-text" : ""}>{connected ? "Connected" : "Pending"}</strong></button><button className="settings" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? "☾ Dark mode" : "☀ Light mode"}</button><div className="profile"><span className="avatar">HW</span><span><b>Hemant</b><small>Owner</small></span><span className="dots">...</span></div></div>
       </aside>
