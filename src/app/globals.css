@@ -1,6 +1,9 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,600&display=swap');
 @import "tailwindcss";
 
+.review-card { padding: 11px 14px 9px; }
+.review-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 9px 0 8px; line-height: 1.4; }
+
 :root { --ink: #202827; --muted: #77827e; --paper: #f7f7f3; --line: #e3e7e1; --coral: #e97056; --sage: #7eaa88; --blue: #7b9fb4; --gold: #d7a85f; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font-family: 'DM Sans', sans-serif; }
@@ -11,6 +14,7 @@ button { border: 0; cursor: pointer; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -.3px; margin: 0 12px 52px; }
 .brand-mark { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 8px; background: var(--coral); color: white; font-family: Georgia, serif; font-size: 16px; }
 .sidebar-label { margin: 0 12px 12px; color: #87918b; font: 500 10px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: 1px; }
+.business-context { display: grid; gap: 3px; margin: 0 12px 17px; padding: 10px 11px; border: 1px solid #dbe3d9; border-radius: 6px; background: #f5f7f2; }.business-context b { font-size: 13px; }.business-context span { color: #88958d; font: 9px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .6px; }
 .nav-item, .studio-item { background: transparent; display: flex; align-items: center; width: 100%; text-align: left; color: #53615c; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 3px; }
 .nav-item.active, .nav-item:hover, .studio-item.selected, .studio-item:hover { background: white; color: var(--ink); box-shadow: 0 1px 2px #dfe5dc; }
 .studio-row { display: flex; align-items: center; border-radius: 8px; }.studio-row .studio-item { flex: 1; }.remove-studio { display: none; margin-right: 7px; color: #b45e4b; background: transparent; font-size: 17px; }.studio-row:hover .remove-studio, .studio-row.selected .remove-studio { display: block; }.remove-studio:hover { color: var(--coral); }

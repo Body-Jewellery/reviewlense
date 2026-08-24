@@ -24,10 +24,10 @@ const previewReviews: Review[] = [
 
 const defaultStudios = [
   { name: "All studios", count: 0, tone: "all" },
-  { name: "Isha Body Jewellery", count: 0, tone: "coral" },
+  { name: "Tish Lyon", count: 0, tone: "coral" },
 ];
 
-type Studio = { name: string; count: number; tone: string; url?: string };
+type Studio = { name: string; count: number; tone: string; business?: string; url?: string };
 
 function extractArtistMentions(text: string) {
   const matches = [...text.matchAll(/\b(?:with|by|thanks to|shout[- ]out to|because|as|when)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?|[A-Z]{2,})/g)];
@@ -45,7 +45,13 @@ function studioNameFromUrl(value: string) {
   return decodeURIComponent(placeMatch[1]).replace(/\+/g, " ").replace(/%20/g, " ").replace(/[-_]+/g, " ").trim() || "New Google location";
 }
 
-const providedLocation: Studio = { name: "Isha Body Jewellery", count: 0, tone: "coral", url: "https://www.google.com/maps/place/Isha+Body+Jewellery/@51.6678182,-2.5792477,8z/data=!4m9!1m2!2m1!1salcmy+piercing+studios!3m5!1s0x4872f7a75ffdce75:0x44d6f27402cf2af!8m2!3d50.7144336!4d-2.4365605!16s%2Fg%2F11cnyn_bj_?entry=ttu" };
+const tishLyonLocations: Studio[] = [
+  { name: "Oxford Street", count: 0, tone: "coral", business: "Tish Lyon" },
+  { name: "Liverpool", count: 0, tone: "blue", business: "Tish Lyon" },
+  { name: "Bluewater", count: 0, tone: "green", business: "Tish Lyon" },
+  { name: "Trafford", count: 0, tone: "gold", business: "Tish Lyon" },
+  { name: "Edinburgh", count: 0, tone: "coral", business: "Tish Lyon" },
+];
 
 function Stars({ rating }: { rating: number }) {
   return <span className="stars" aria-label={`${rating} out of 5 stars`}>{"★".repeat(rating)}<span className="muted-stars">{"★".repeat(5 - rating)}</span></span>;
@@ -66,7 +72,7 @@ export default function Home() {
   const [syncing, setSyncing] = useState(false);
   const [lastSynced, setLastSynced] = useState<string | null>(null);
   const [url, setUrl] = useState("");
-  const [locationList, setLocationList] = useState<Studio[]>([providedLocation]);
+  const [locationList, setLocationList] = useState<Studio[]>(tishLyonLocations);
   const [topics, setTopics] = useState<string[]>(["Artist experience", "Hygiene & safety", "Aftercare", "Jewellery selection"]);
   const [reviewList, setReviewList] = useState<Review[]>([]);
   const [showTopicEditor, setShowTopicEditor] = useState(false);
@@ -75,7 +81,7 @@ export default function Home() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const savedTheme = window.localStorage.getItem("reviewlens-theme") as "light" | "dark" | null;
-      const savedLocations = window.localStorage.getItem("reviewlens-location-list-v2");
+      const savedLocations = window.localStorage.getItem("reviewlens-location-list-v3");
       const savedTopics = window.localStorage.getItem("reviewlens-topics");
       const savedReviews = window.localStorage.getItem("reviewlens-review-list");
       const savedSyncTime = window.localStorage.getItem("reviewlens-last-synced");
@@ -123,7 +129,7 @@ export default function Home() {
     const nextReviews = reviewList.filter((review) => review.studio !== locationName);
     setLocationList(nextLocations);
     setReviewList(nextReviews);
-    window.localStorage.setItem("reviewlens-location-list-v2", JSON.stringify(nextLocations));
+    window.localStorage.setItem("reviewlens-location-list-v3", JSON.stringify(nextLocations));
     window.localStorage.setItem("reviewlens-review-list", JSON.stringify(nextReviews));
     setActiveStudio("All studios");
     setToast(`${locationName} removed.`);
@@ -139,10 +145,10 @@ export default function Home() {
       setToast("That Google location is already being monitored.");
       return;
     }
-    const newLocation = { name, count: 0, tone: "coral", url };
+    const newLocation = { name, count: 0, tone: "coral", business: "Tish Lyon", url };
     const nextLocations = [...locationList, newLocation];
     setLocationList(nextLocations);
-    window.localStorage.setItem("reviewlens-location-list-v2", JSON.stringify(nextLocations));
+    window.localStorage.setItem("reviewlens-location-list-v3", JSON.stringify(nextLocations));
     setActiveStudio(name);
     setUrl("");
     setShowAdd(false);
@@ -221,7 +227,7 @@ export default function Home() {
           <button className="nav-item" onClick={() => { setActiveFilter("All reviews"); document.querySelector(".feed-section")?.scrollIntoView({ behavior: "smooth" }); }}><span className="nav-icon">▤</span>All reviews</button>
           <button className="nav-item" onClick={() => document.querySelector(".insights")?.scrollIntoView({ behavior: "smooth" })}><span className="nav-icon">⌁</span>Insights</button>
         </nav>
-        <div className="sidebar-label studio-label">Locations <span>{locationList.length}</span></div>
+        <div className="business-context"><b>Tish Lyon</b><span>Managed business</span></div><div className="sidebar-label studio-label">Locations <span>{locationList.length}</span></div>
         <div className="studio-list">
           {[defaultStudios[0], ...locationList].map((studio) => <div className={`studio-row ${activeStudio === studio.name ? "selected" : ""}`} key={studio.name}><button onClick={() => setActiveStudio(studio.name)} className="studio-item"><span className={`studio-dot ${studio.tone}`} />{studio.name}<b>{studio.count}</b></button>{studio.name !== "All studios" && <button className="remove-studio" title={`Remove ${studio.name}`} onClick={() => removeLocation(studio.name)}>×</button>}</div>)}
         </div>

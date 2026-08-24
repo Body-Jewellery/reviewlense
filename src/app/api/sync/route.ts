@@ -21,7 +21,7 @@ function topicsFor(text: string) {
   return topics;
 }
 
-type PublicLocation = { name: string; url?: string };
+type PublicLocation = { name: string; business?: string; url?: string };
 
 export async function POST(request: Request) {
   const session = await googleSession();
@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       const searchResponse = await fetch("https://places.googleapis.com/v1/places:searchText", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API_KEY, "X-Goog-FieldMask": "places.id,places.displayName,places.googleMapsUri" },
-        body: JSON.stringify({ textQuery: location.name, languageCode: "en" }),
+        body: JSON.stringify({ textQuery: `${location.business || "Tish Lyon"} ${location.name}`, languageCode: "en" }),
         cache: "no-store",
       });
       if (!searchResponse.ok) {
