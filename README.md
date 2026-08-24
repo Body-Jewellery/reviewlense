@@ -1,0 +1,39 @@
+# ReviewLens
+
+ReviewLens connects to verified Google Business Profile locations, loads reviews ordered by latest update, extracts artist mentions, and classifies sentiment.
+
+## Run locally
+
+1. Copy `.env.example` to `.env.local`.
+2. Create a Google Cloud OAuth **Web application** client.
+3. Enable the Business Profile Account Management, Business Information, and Reviews APIs. Request Business Profile API access if Google requires it.
+4. Add these values to `.env.local`:
+
+```env
+GOOGLE_CLIENT_ID=your-client-id
+GOOGLE_CLIENT_SECRET=your-client-secret
+GOOGLE_REDIRECT_URI=http://localhost:3000/api/auth/google/callback
+GOOGLE_SESSION_SECRET=use-a-long-random-value
+```
+
+5. Add the same callback URL in Google Cloud OAuth credentials.
+6. Run `npm.cmd run dev`, open `http://localhost:3000`, click **Connect now**, approve access, then click **Sync now**.
+
+## Railway deployment
+
+1. Push this repository to GitHub.
+2. In Railway, create a project and choose **Deploy from GitHub repo**.
+3. Railway will use `railway.json`, run `npm run build`, and start with `npm run start`.
+4. In Railway service **Variables**, add:
+
+```text
+GOOGLE_CLIENT_ID
+GOOGLE_CLIENT_SECRET
+GOOGLE_SESSION_SECRET
+GOOGLE_REDIRECT_URI=https://YOUR-RAILWAY-DOMAIN.up.railway.app/api/auth/google/callback
+```
+
+5. In Google Cloud, add that exact HTTPS callback URL to the OAuth client.
+6. Deploy, open the Railway domain, click **Connect now**, approve access, and click **Sync now**.
+
+Use Railway variables for secrets. Never commit `.env.local` or paste credentials into chat. The app currently stores workspace records in browser storage; use a database before sharing one workspace across multiple users or devices.
