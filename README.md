@@ -31,9 +31,11 @@ GOOGLE_CLIENT_ID
 GOOGLE_CLIENT_SECRET
 GOOGLE_SESSION_SECRET
 GOOGLE_REDIRECT_URI=https://YOUR-RAILWAY-DOMAIN.up.railway.app/api/auth/google/callback
+GOOGLE_MAPS_API_KEY=your-places-api-key
 ```
 
 5. In Google Cloud, add that exact HTTPS callback URL to the OAuth client.
-6. Deploy, open the Railway domain, click **Connect now**, approve access, and click **Sync now**.
+6. In Google Cloud, enable **Places API (New)** for the project that owns the key. Restrict the key to Places API (New).
+7. Deploy, open the Railway domain, and click **Sync now**. OAuth is optional for public businesses; it is only needed for locations you manage.
 
 Use Railway variables for secrets. Never commit `.env.local` or paste credentials into chat. The app currently stores workspace records in browser storage; use a database before sharing one workspace across multiple users or devices.

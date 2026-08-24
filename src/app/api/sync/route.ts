@@ -21,9 +21,31 @@ function topicsFor(text: string) {
   return topics;
 }
 
-export async function POST() {
+type PublicLocation = { name: string; url?: string };
+
+export async function POST(request: Request) {
   const session = await googleSession();
-  if (!session) return NextResponse.json({ error: "Connect a Google Business Profile account first." }, { status: 401 });
+  if (!session && process.env.GOOGLE_MAPS_API_KEY) {
+    const body = await request.json() as { locations?: PublicLocation[] };
+    const reviews = [];
+    for (const location of body.locations || []) {
+      const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API_KEY, "X-Goog-FieldMask": "places.id,places.displayName,places.googleMapsUri,reviews" },
+        body: JSON.stringify({ textQuery: location.name, languageCode: "en" }),
+        cache: "no-store",
+      });
+      if (!response.ok) return NextResponse.json({ error: `Public Google Places search failed for ${location.name}. Check Places API (New) and the API key.` }, { status: response.status });
+      const data = await response.json() as { places?: Array<{ id?: string; displayName?: { text?: string }; googleMapsUri?: string; reviews?: Array<{ name?: string; rating?: number; text?: { text?: string }; publishTime?: string; authorAttribution?: { displayName?: string } }> }> };
+      const place = data.places?.[0];
+      for (const review of place?.reviews || []) {
+        const text = review.text?.text || "";
+        reviews.push({ id: review.name || `${place?.id}-${review.publishTime}`, studio: place?.displayName?.text || location.name, initials: (place?.displayName?.text || location.name).split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase(), author: review.authorAttribution?.displayName || "Google reviewer", date: review.publishTime ? new Date(review.publishTime).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "Recently", rating: review.rating || 0, text, sentiment: sentimentFor(text), topics: topicsFor(text), googleMapsUrl: place?.googleMapsUri || location.url || "" });
+      }
+    }
+    return NextResponse.json({ reviews, syncedAt: new Date().toISOString(), source: "public-places" });
+  }
+  if (!session) return NextResponse.json({ error: "Add GOOGLE_MAPS_API_KEY to track public businesses, or connect a managed Business Profile account." }, { status: 401 });
 
   let accessToken = session.accessToken;
   if (session.expiresAt < Date.now() + 60_000 && session.refreshToken) {
