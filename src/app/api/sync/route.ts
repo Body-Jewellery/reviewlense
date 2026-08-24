@@ -26,21 +26,40 @@ type PublicLocation = { name: string; url?: string };
 export async function POST(request: Request) {
   const session = await googleSession();
   if (!session && process.env.GOOGLE_MAPS_API_KEY) {
-    const body = await request.json() as { locations?: PublicLocation[] };
+    let body: { locations?: PublicLocation[] };
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid sync request." }, { status: 400 });
+    }
     const reviews = [];
     for (const location of body.locations || []) {
-      const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
+      const searchResponse = await fetch("https://places.googleapis.com/v1/places:searchText", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API_KEY, "X-Goog-FieldMask": "places.id,places.displayName,places.googleMapsUri,reviews" },
+        headers: { "Content-Type": "application/json", "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API_KEY, "X-Goog-FieldMask": "places.id,places.displayName,places.googleMapsUri" },
         body: JSON.stringify({ textQuery: location.name, languageCode: "en" }),
         cache: "no-store",
       });
-      if (!response.ok) return NextResponse.json({ error: `Public Google Places search failed for ${location.name}. Check Places API (New) and the API key.` }, { status: response.status });
-      const data = await response.json() as { places?: Array<{ id?: string; displayName?: { text?: string }; googleMapsUri?: string; reviews?: Array<{ name?: string; rating?: number; text?: { text?: string }; publishTime?: string; authorAttribution?: { displayName?: string } }> }> };
+      if (!searchResponse.ok) {
+        const detail = await searchResponse.text();
+        return NextResponse.json({ error: `Public Google Places search failed for ${location.name}.`, detail: detail.slice(0, 500) }, { status: searchResponse.status });
+      }
+      const data = await searchResponse.json() as { places?: Array<{ id?: string; displayName?: { text?: string }; googleMapsUri?: string }> };
       const place = data.places?.[0];
-      for (const review of place?.reviews || []) {
+      if (!place?.id) continue;
+      const detailsResponse = await fetch(`https://places.googleapis.com/v1/places/${place.id}`, {
+        headers: { "X-Goog-Api-Key": process.env.GOOGLE_MAPS_API_KEY, "X-Goog-FieldMask": "displayName,googleMapsUri,reviews" },
+        cache: "no-store",
+      });
+      if (!detailsResponse.ok) {
+        const detail = await detailsResponse.text();
+        return NextResponse.json({ error: `Google Places found ${location.name}, but could not read its public reviews.`, detail: detail.slice(0, 500) }, { status: detailsResponse.status });
+      }
+      const details = await detailsResponse.json() as { displayName?: { text?: string }; googleMapsUri?: string; reviews?: Array<{ name?: string; rating?: number; text?: { text?: string }; publishTime?: string; authorAttribution?: { displayName?: string } }> };
+      for (const review of details.reviews || []) {
         const text = review.text?.text || "";
-        reviews.push({ id: review.name || `${place?.id}-${review.publishTime}`, studio: place?.displayName?.text || location.name, initials: (place?.displayName?.text || location.name).split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase(), author: review.authorAttribution?.displayName || "Google reviewer", date: review.publishTime ? new Date(review.publishTime).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "Recently", rating: review.rating || 0, text, sentiment: sentimentFor(text), topics: topicsFor(text), googleMapsUrl: place?.googleMapsUri || location.url || "" });
+        const studio = details.displayName?.text || place.displayName?.text || location.name;
+        reviews.push({ id: review.name || `${place.id}-${review.publishTime}`, studio, initials: studio.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase(), author: review.authorAttribution?.displayName || "Google reviewer", date: review.publishTime ? new Date(review.publishTime).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "Recently", rating: review.rating || 0, text, sentiment: sentimentFor(text), topics: topicsFor(text), googleMapsUrl: details.googleMapsUri || place.googleMapsUri || location.url || "" });
       }
     }
     return NextResponse.json({ reviews, syncedAt: new Date().toISOString(), source: "public-places" });
