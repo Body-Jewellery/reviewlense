@@ -74,8 +74,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [reviewPage, setReviewPage] = useState(1);
   const reviewsPerPage = 8;
   const [showAdmin, setShowAdmin] = useState(false);
-  const [members, setMembers] = useState<string[]>([]);
+  const [members, setMembers] = useState<{ email: string; role: string }[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
+  const [invitePassword, setInvitePassword] = useState("");
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -218,16 +219,16 @@ export default function Dashboard({ user }: { user: AppUser }) {
   async function refreshMembers() {
     const response = await fetch("/api/admin/users");
     if (response.ok) {
-      const data = await response.json() as { members?: string[] };
-      setMembers(data.members || []);
+      const data = await response.json() as { users?: { email: string; role: string }[] };
+      setMembers(data.users || []);
     }
   }
 
   async function inviteUser() {
     const email = inviteEmail.trim().toLowerCase();
     if (!email) return;
-    const response = await fetch("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
-    if (response.ok) { setInviteEmail(""); refreshMembers(); setToast(`${email} invited.`); }
+    const response = await fetch("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password: invitePassword }) });
+    if (response.ok) { setInviteEmail(""); setInvitePassword(""); refreshMembers(); setToast(`${email} invited.`); }
     else { const data = await response.json().catch(() => null); setToast(data?.error || "Could not invite user."); }
   }
 
@@ -283,16 +284,17 @@ export default function Dashboard({ user }: { user: AppUser }) {
             <button className="modal-close" onClick={() => setShowAdmin(false)}>×</button>
             <div className="google-mark">⤤</div>
             <h2>Invite workspace users</h2>
-            <p>Only these accounts can sign in. The admin ({user.email}) always has access.</p>
+            <p>Set an email and password for each person. The admin ({user.email}) always has access.</p>
             <div className="topic-editor">
               <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} onKeyDown={(event) => event.key === "Enter" && inviteUser()} placeholder="name@wbj.team" />
+              <input type="password" value={invitePassword} onChange={(event) => setInvitePassword(event.target.value)} onKeyDown={(event) => event.key === "Enter" && inviteUser()} placeholder="Temp password (min 6)" />
               <button onClick={inviteUser}>Invite</button>
             </div>
             <div className="artist-list">
-              {members.length ? members.map((email) => (
-                <div className="artist-card" key={email}>
-                  <div className="artist-card-top"><span className="artist-badge">✉</span><div><b>{email}</b><small>Member</small></div></div>
-                  <button onClick={() => removeUser(email)}>Remove access <span>×</span></button>
+              {members.length ? members.map((member) => (
+                <div className="artist-card" key={member.email}>
+                  <div className="artist-card-top"><span className="artist-badge">✉</span><div><b>{member.email}</b><small>{member.role === "admin" ? "Admin" : "Member"}</small></div></div>
+                  {member.role !== "admin" && <button onClick={() => removeUser(member.email)}>Remove access <span>×</span></button>}
                 </div>
               )) : <div className="empty-state">No invited members yet.</div>}
             </div>

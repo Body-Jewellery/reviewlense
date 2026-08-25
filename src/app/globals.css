@@ -44,6 +44,10 @@ button { border: 0; cursor: pointer; }
 .login-denied { background: #fff4f1; border: 1px solid #f3cabf; border-radius: 7px; padding: 13px 15px; margin-bottom: 18px; color: #b5503c; font-size: 12px; line-height: 1.5; }
 .login-denied p { margin: 6px 0 0; color: #9c6353; }
 .login-card .google-button { width: 100%; }
+.login-form { display: grid; gap: 10px; margin-bottom: 18px; }
+.login-form input { padding: 12px 13px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: white; font-size: 13px; }
+.login-form input:focus { outline: 2px solid #f0c9b8; border-color: var(--coral); }
+.login-card .google-button { width: 100%; }
 .login-foot { margin: 18px 0 0; text-align: center; color: #99a39d; font: 10px 'DM Mono', monospace; letter-spacing: .3px; }
 button.dots { background: transparent; border: 0; color: #94a09a; font-size: 18px; padding: 4px 6px; cursor: pointer; border-radius: 6px; }
 button.dots:hover { background: #e9eee8; color: var(--ink); }

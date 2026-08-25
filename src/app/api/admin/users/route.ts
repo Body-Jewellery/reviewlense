@@ -1,22 +1,26 @@
 import { NextResponse } from "next/server";
-import { ADMIN_EMAIL, appUser, listMembers, removeMember, saveMember } from "@/lib/app-auth";
+import { ADMIN_EMAIL, addUser, appUser, listUsers, removeUser } from "@/lib/app-auth";
 
 export async function GET() {
   const user = await appUser();
   if (!user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
-  return NextResponse.json({ admin: ADMIN_EMAIL.toLowerCase(), members: listMembers() });
+  return NextResponse.json({ admin: ADMIN_EMAIL, users: listUsers() });
 }
 
 export async function POST(request: Request) {
   const user = await appUser();
   if (user?.role !== "admin") return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  const body = await request.json().catch(() => null) as { email?: string; action?: string } | null;
+  const body = await request.json().catch(() => null) as { email?: string; password?: string; action?: string } | null;
   const email = body?.email?.trim().toLowerCase();
-  if (!body || !email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
-  if (body.action === "remove") {
-    removeMember(email);
-    return NextResponse.json({ members: listMembers(), removed: email });
+  if (!body || !email) return NextResponse.json({ error: "Enter an email and password." }, { status: 400 });
+  try {
+    if (body.action === "remove") {
+      removeUser(email);
+      return NextResponse.json({ users: listUsers() });
+    }
+    addUser(email, body.password || "");
+    return NextResponse.json({ users: listUsers() });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not update user." }, { status: 400 });
   }
-  saveMember(email);
-  return NextResponse.json({ members: listMembers(), added: email });
 }
