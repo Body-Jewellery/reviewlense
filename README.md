@@ -6,7 +6,7 @@ ReviewLens connects to the managed Tish Lyon Google Business Profile, discovers 
 
 1. Copy `.env.example` to `.env.local`.
 2. Create a Google Cloud OAuth **Web application** client.
-3. Enable the Business Profile Account Management, Business Information, and Reviews APIs. Request Business Profile API access if Google requires it.
+3. Enable the **My Business Account Management API** and the **My Business Business Information API** (the Reviews resource is served by the Business Information API — do **not** enable the legacy "My Business API" / `mybusiness.googleapis.com` v4 library; its Cloud Console page is sunset). Request Business Profile API access if Google requires it.
 4. Add these values to `.env.local`:
 
 ```env
