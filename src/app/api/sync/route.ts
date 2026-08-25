@@ -59,7 +59,7 @@ export async function POST() {
       do {
         const query = new URLSearchParams({ pageSize: "50", orderBy: "updateTime desc" });
         if (pageToken) query.set("pageToken", pageToken);
-        const reviewsResponse = await fetch(`https://mybusinessbusinessinformation.googleapis.com/v1/${location.name}/reviews?${query}`, { headers, cache: "no-store" });
+        const reviewsResponse = await fetch(`https://mybusiness.googleapis.com/v4/${location.name}/reviews?${query}`, { headers, cache: "no-store" });
         if (!reviewsResponse.ok) return NextResponse.json({ error: `Google could not load reviews for ${location.title || location.name}.` }, { status: reviewsResponse.status });
         const reviewData = await reviewsResponse.json() as { reviews?: Array<{ name?: string; starRating?: string; comment?: string; updateTime?: string; reviewer?: { displayName?: string } }>; averageRating?: number; totalReviewCount?: number; nextPageToken?: string };
         totalReviewCount = reviewData.totalReviewCount || totalReviewCount;
