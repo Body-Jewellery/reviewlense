@@ -49,6 +49,9 @@ button { border: 0; cursor: pointer; }
 .login-form input:focus { outline: 2px solid #f0c9b8; border-color: var(--coral); }
 .login-card .google-button { width: 100%; }
 .login-foot { margin: 18px 0 0; text-align: center; color: #99a39d; font: 10px 'DM Mono', monospace; letter-spacing: .3px; }
+.demo-banner { background: #eef4fb; border-color: #bcd4ec; }
+.demo-banner b, .demo-banner p { color: #2f5b86; }
+.demo-banner p { color: #5b86ad; }
 button.dots { background: transparent; border: 0; color: #94a09a; font-size: 18px; padding: 4px 6px; cursor: pointer; border-radius: 6px; }
 button.dots:hover { background: #e9eee8; color: var(--ink); }
 .dark-mode button.dots:hover { background: #2f3e37; color: var(--ink); }

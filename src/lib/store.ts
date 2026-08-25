@@ -15,7 +15,7 @@ export type StoredReview = {
 
 export type StoredLocation = { name: string; count: number; tone: string; business?: string; url?: string; averageRating?: number };
 
-export type WorkspaceData = { reviews: StoredReview[]; locations: StoredLocation[]; syncedAt: string | null };
+export type WorkspaceData = { reviews: StoredReview[]; locations: StoredLocation[]; syncedAt: string | null; source?: string };
 
 const file = () => path.join(process.env.DATA_DIR || ".data", "workspace.json");
 

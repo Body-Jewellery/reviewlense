@@ -2,25 +2,9 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { encryptSession, googleSession, SESSION_COOKIE } from "@/lib/google-auth";
 import { writeWorkspace } from "@/lib/store";
-
-function sentimentFor(text: string) {
-  const lower = text.toLowerCase();
-  const negativeWords = ["bad", "late", "rude", "poor", "awful", "unhappy", "waited", "disappointed"];
-  const positiveWords = ["amazing", "excellent", "incredible", "lovely", "great", "clean", "professional", "friendly", "beautiful"];
-  if (negativeWords.some((word) => lower.includes(word))) return "Negative" as const;
-  if (positiveWords.some((word) => lower.includes(word))) return "Positive" as const;
-  return "Neutral" as const;
-}
-
-function topicsFor(text: string) {
-  const lower = text.toLowerCase();
-  const topics: string[] = [];
-  if (/clean|hygiene|sterile|safe/.test(lower)) topics.push("Hygiene & safety");
-  if (/aftercare|heal|healing/.test(lower)) topics.push("Aftercare");
-  if (/jewell?ery|gold|silver|ring|stud/.test(lower)) topics.push("Jewellery selection");
-  if (/artist|piercer|piercing|staff|team/.test(lower)) topics.push("Artist experience");
-  return topics;
-}
+import { sentimentFor, topicsFor } from "@/lib/review-classify";
+import { fetchPlacesReviews } from "@/lib/places";
+import { demoData } from "@/lib/demo";
 
 function branchName(title: string) {
   const lower = title.toLowerCase();
@@ -32,7 +16,18 @@ function branchName(title: string) {
 
 export async function POST() {
   const session = await googleSession();
-  if (!session) return NextResponse.json({ error: "Connect the Google account that manages Tish Lyon before syncing." }, { status: 401 });
+  if (!session) {
+    const places = await fetchPlacesReviews();
+    if (places && places.reviews.length) {
+      const payload = { reviews: places.reviews, locations: places.locations, syncedAt: new Date().toISOString(), source: "places" };
+      writeWorkspace({ reviews: places.reviews, locations: places.locations, syncedAt: payload.syncedAt });
+      return NextResponse.json(payload);
+    }
+    const demo = demoData();
+    const payload = { reviews: demo.reviews, locations: demo.locations, syncedAt: new Date().toISOString(), source: "demo" };
+    writeWorkspace({ reviews: demo.reviews, locations: demo.locations, syncedAt: payload.syncedAt });
+    return NextResponse.json(payload);
+  }
 
   let accessToken = session.accessToken;
   if (session.expiresAt < Date.now() + 60_000 && session.refreshToken) {
@@ -92,6 +87,6 @@ export async function POST() {
   }
 
   const payload = { reviews, locations, syncedAt: new Date().toISOString(), source: "business-profile" };
-  writeWorkspace({ reviews, locations, syncedAt: payload.syncedAt });
+  writeWorkspace({ reviews, locations, syncedAt: payload.syncedAt, source: payload.source });
   return NextResponse.json(payload);
 }

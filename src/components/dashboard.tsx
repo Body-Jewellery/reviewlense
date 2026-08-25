@@ -65,6 +65,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [connected, setConnected] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [lastSynced, setLastSynced] = useState<string | null>(null);
+  const [dataSource, setDataSource] = useState<string>("");
   const [locationList, setLocationList] = useState<Studio[]>(tishLyonLocations);
   const [topics, setTopics] = useState<string[]>(["Artist experience", "Hygiene & safety", "Aftercare", "Jewellery selection"]);
   const [reviewList, setReviewList] = useState<Review[]>([]);
@@ -88,7 +89,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
       if (savedRewards) setRewardShortlist(JSON.parse(savedRewards));
       setHydrated(true);
       fetch("/api/auth/google/status").then((response) => response.json()).then((data: { connected?: boolean }) => setConnected(Boolean(data.connected))).catch(() => setConnected(false));
-      fetch("/api/data").then((response) => response.json()).then((data: { reviews?: StoredReview[]; locations?: StoredLocation[]; syncedAt?: string | null }) => {
+      fetch("/api/data").then((response) => response.json()).then((data: { reviews?: StoredReview[]; locations?: StoredLocation[]; syncedAt?: string | null; source?: string }) => {
         if (data.reviews?.length) setReviewList(data.reviews as Review[]);
         if (data.locations?.length) {
           const merged = tishLyonLocations.map((base) => {
@@ -98,6 +99,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
           setLocationList(merged);
         }
         if (data.syncedAt) setLastSynced(data.syncedAt);
+        if (data.source) setDataSource(data.source);
       }).catch(() => {});
     }, 0);
     return () => window.clearTimeout(timer);
@@ -266,6 +268,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
         <header className="topbar"><div><p className="eyebrow">TISH LYON · REVIEW INTELLIGENCE</p><h1>Good morning, {greeting.charAt(0).toUpperCase() + greeting.slice(1)} <span>✦</span></h1></div><div className="top-actions"><div className="notification-wrap"><button className="icon-button" title="Notifications" onClick={() => setShowNotifications(!showNotifications)}>◌<i /></button>{showNotifications && <div className="notification-popover"><b>No new notifications</b><span>Everything is caught up.</span></div>}</div><button className="secondary-button" onClick={exportCsv}>↓ Export CSV</button></div></header>
 
         {showNotice && !liveMode && <section className="notice"><span className="notice-icon">i</span><div><b>Preview mode: sample reviews are shown</b><p>Connect the Google account that manages Tish Lyon to load all five branch locations and their reviews.</p></div><button className="notice-action" onClick={() => setShowConnect(true)}>Connect Google <span>→</span></button><button className="close-notice" onClick={() => setShowNotice(false)}>×</button></section>}
+
+        {liveMode && dataSource === "demo" && <section className="notice demo-banner"><span className="notice-icon">i</span><div><b>Demo data shown</b><p>These are sample reviews. Connect Google or configure Place IDs to load live Tish Lyon reviews.</p></div><button className="close-notice" onClick={() => setDataSource("")}>×</button></section>}
+        {liveMode && dataSource === "places" && <section className="notice demo-banner"><span className="notice-icon">i</span><div><b>Live reviews via Google Places</b><p>Pulled from the Places API for the configured branch locations. Connect Google Business Profile for full management.</p></div><button className="close-notice" onClick={() => setDataSource("")}>×</button></section>}
 
         {showConnect && <div className="modal-backdrop" role="dialog" aria-modal="true"><div className="connect-modal"><button className="modal-close" onClick={() => setShowConnect(false)}>×</button><div className="google-mark">G</div><h2>Connect Google Business Profile</h2><p>Sign in with the Google account that manages your verified studio locations. ReviewLens will request read-only Business Profile access.</p><div className="permission-list"><span>✓ Read verified locations</span><span>✓ Read location reviews</span><span>✓ Keep your workspace private</span></div><button className="google-button" onClick={connectGoogle}>Continue with Google <span>→</span></button><button className="cancel-button" onClick={() => setShowConnect(false)}>Cancel</button></div></div>}
 
