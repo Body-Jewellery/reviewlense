@@ -6,6 +6,7 @@ export type PlaceReview = {
   initials: string;
   author: string;
   date: string;
+  dateISO?: string;
   rating: number;
   text: string;
   sentiment: "Positive" | "Neutral" | "Negative";
@@ -82,9 +83,10 @@ export async function fetchPlacesReviews(): Promise<{ reviews: PlaceReview[]; lo
         initials: initialsFor(author),
         author,
         date: review.publishTime ? new Date(review.publishTime).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "Recently",
+        dateISO: review.publishTime,
         rating: review.rating || 0,
         text,
-        sentiment: sentimentFor(text),
+        sentiment: sentimentFor(text, review.rating),
         topics: topicsFor(text),
         googleMapsUrl: mapsUrl,
       });

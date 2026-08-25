@@ -74,9 +74,10 @@ export async function POST() {
           initials: (location.title || "GB").split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase(),
           author: review.reviewer?.displayName || "Google reviewer",
           date: review.updateTime ? new Date(review.updateTime).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "Recently",
+          dateISO: review.updateTime,
           rating,
           text,
-          sentiment: sentimentFor(text),
+          sentiment: sentimentFor(text, rating),
           topics: topicsFor(text),
           googleMapsUrl: location.metadata?.mapsUri || "",
           });

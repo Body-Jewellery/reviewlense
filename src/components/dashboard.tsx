@@ -11,6 +11,7 @@ type Review = {
   initials: string;
   author: string;
   date: string;
+  dateISO?: string;
   rating: number;
   text: string;
   artist?: string;
@@ -128,16 +129,21 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const liveMode = connected || Boolean(lastSynced);
   const dataReviews = liveMode ? reviewList : previewReviews;
   const scopedReviews = useMemo(() => dataReviews.filter((review) => activeStudio === "All studios" || review.studio === activeStudio), [dataReviews, activeStudio]);
+  const recentReviews = useMemo(() => scopedReviews.filter((review) => {
+    if (!review.dateISO) return true;
+    const time = Date.parse(review.dateISO);
+    return Number.isNaN(time) || Date.now() - time <= 30 * 86400000;
+  }), [scopedReviews]);
   const sentimentCounts = useMemo(() => {
     const counts = { Positive: 0, Neutral: 0, Negative: 0 };
-    for (const review of scopedReviews) counts[review.sentiment]++;
+    for (const review of recentReviews) counts[review.sentiment]++;
     return counts;
-  }, [scopedReviews]);
-  const sentimentTotal = scopedReviews.length;
+  }, [recentReviews]);
+  const sentimentTotal = recentReviews.length;
   const posPct = sentimentTotal ? Math.round((sentimentCounts.Positive / sentimentTotal) * 100) : 0;
   const neuPct = sentimentTotal ? Math.round((sentimentCounts.Neutral / sentimentTotal) * 100) : 0;
   const donutGradient = `conic-gradient(var(--sage) 0 ${posPct}%, #e6ba73 ${posPct}% ${posPct + neuPct}%, #e7c2ba ${posPct + neuPct}% 100%)`;
-  const topicCounts = useMemo(() => topics.map((topic) => ({ topic, count: scopedReviews.filter((review) => review.topics.includes(topic)).length })), [scopedReviews, topics]);
+  const topicCounts = useMemo(() => topics.map((topic) => ({ topic, count: recentReviews.filter((review) => review.topics.includes(topic)).length })), [recentReviews, topics]);
   const maxTopic = Math.max(1, ...topicCounts.map((item) => item.count));
   const artistMentionReviews = dataReviews.filter((review) => {
     const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;

@@ -1,0 +1,30 @@
+Your pending Google setup checklist (in order)
+1. Submit the Business Profile API access request ⏳ the long pole — do today
+Google manually approves these; takes days–weeks.
+
+Form: https://support.google.com/business/workflow/16726127
+Enter: Basic API Access, your Project Number (console.cloud.google.com → Dashboard), business name Tish Lyon, website, contact email of a GBP manager
+Use case text:
+Internal review-monitoring dashboard for our own verified multi-location business, Tish Lyon. We read locations and customer reviews via the Account Management, Business Information, and Reviews APIs to track sentiment and artist mentions across our five branches. Read-only; OAuth 2.0 business.manage scope; no automated posting.
+
+Prereqs Google checks: verified GBP active 60+ days, valid website — https://developers.google.com/my-business/content/prereqs
+After approval, quota shows 300 QPM at https://console.cloud.google.com/apis/dashboard
+2. Enable the three APIs in your Cloud project (~10 min)
+Account Management → https://console.cloud.google.com/apis/library/mybusinessaccountmanagement.googleapis.com
+Business Information → https://console.cloud.google.com/apis/library/mybusinessbusinessinformation.googleapis.com
+My Business API v4 → https://console.cloud.google.com/apis/library/mybusiness.googleapis.com
+3. OAuth consent screen (~15 min)
+https://console.cloud.google.com/apis/credentials → External user type
+Add scope: https://www.googleapis.com/auth/business.manage
+Test users: add the Google account that manages Tish Lyon (+ anyone who'll click Connect)
+4. Verify the OAuth Web client has this redirect URI
+https://reviewlens-production-be04.up.railway.app/api/auth/google/callback
+5. Railway variables (5 min) + volume
+Make sure the service has GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_SESSION_SECRET, GOOGLE_REDIRECT_URI (the Railway callback above), ADMIN_EMAIL, ADMIN_PASSWORD, DATA_DIR=/data — and attach a volume mounted at /data so users/synced reviews survive redeploys.
+
+6. First live sync (after step 1 clears)
+Open https://reviewlens-production-be04.up.railway.app → sign in → Settings → Connect → approve with the Tish Lyon manager account → Sync. Banner switches from demo/places to real data automatically.
+
+Optional shortcut while waiting: send me the 5 branch Place IDs and I'll set PLACE_IDS — you get real reviews via the Places API immediately (needs "Places API (New)" enabled for your Maps key). Find them: open each branch in Google Maps → Share/copy link, or use https://developers.google.com/maps/documentation/places/web-service/place-id
+
+Everything else (auth, invites, demo data, dashboard) is done and deployed — nothing else blocks on code.

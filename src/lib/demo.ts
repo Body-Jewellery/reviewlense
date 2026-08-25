@@ -6,6 +6,7 @@ type DemoReview = {
   initials: string;
   author: string;
   date: string;
+  dateISO?: string;
   rating: number;
   text: string;
   sentiment: "Positive" | "Neutral" | "Negative";
@@ -50,18 +51,24 @@ const RAW: Array<[string, string, number, string]> = [
 ];
 
 export function demoData(): { reviews: DemoReview[]; locations: DemoLocation[] } {
-  const reviews: DemoReview[] = RAW.map(([studio, author, rating, text], index) => ({
-    id: `demo-${index}`,
-    studio,
-    initials: author.slice(0, 2).toUpperCase(),
-    author,
-    date: `0${(index % 9) + 1} Aug 2026`,
-    rating,
-    text,
-    sentiment: sentimentFor(text),
-    topics: topicsFor(text),
-    googleMapsUrl: MAPS[studio] || "",
-  }));
+  const now = Date.now();
+  const reviews: DemoReview[] = RAW.map(([studio, author, rating, text], index) => {
+    const daysAgo = Math.min(28, (index * 29) % RAW.length);
+    const dateISO = new Date(now - daysAgo * 86400000).toISOString();
+    return {
+      id: `demo-${index}`,
+      studio,
+      initials: author.slice(0, 2).toUpperCase(),
+      author,
+      date: new Date(dateISO).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+      dateISO,
+      rating,
+      text,
+      sentiment: sentimentFor(text, rating),
+      topics: topicsFor(text),
+      googleMapsUrl: MAPS[studio] || "",
+    };
+  });
   const locations: DemoLocation[] = Object.keys(TONE).map((name) => ({
     name,
     count: RAW.filter((row) => row[0] === name).length,
