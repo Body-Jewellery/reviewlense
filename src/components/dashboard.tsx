@@ -78,6 +78,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [members, setMembers] = useState<{ email: string; role: string }[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [invitePassword, setInvitePassword] = useState("");
+  const [locationsOpen, setLocationsOpen] = useState(true);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -264,10 +265,10 @@ export default function Dashboard({ user }: { user: AppUser }) {
           <button className="nav-item" onClick={() => document.querySelector(".insights")?.scrollIntoView({ behavior: "smooth" })}><span className="nav-icon">⌁</span>Insights</button>
         </nav>
         <div className="business-context"><b>Tish Lyon</b><span>Managed business</span></div>
-        <div className="sidebar-label studio-label">Locations <span>{locationList.length}</span></div>
-        <div className="studio-list">
+        <button className="sidebar-label studio-label studio-toggle" onClick={() => setLocationsOpen(!locationsOpen)} aria-expanded={locationsOpen}>Locations <span className="loc-count">{locationsOpen ? "▾" : "▸"} {locationList.length}</span></button>
+        {locationsOpen && <div className="studio-list">
           {[defaultStudios[0], ...locationList].map((studio) => <div className={`studio-row ${activeStudio === studio.name ? "selected" : ""}`} key={studio.name}><button onClick={() => { setActiveStudio(studio.name); setReviewPage(1); }} className="studio-item"><span className={`studio-dot ${studio.tone}`} />{studio.name}<b>{studio.name === "All studios" ? locationList.reduce((total, location) => total + location.count, 0) : studio.count}</b></button></div>)}
-        </div>
+        </div>}
         <div className="sidebar-bottom">
           <button className="api-status" onClick={() => setShowConnect(true)}><span className={connected ? "connected-dot" : ""} /> Google connection <strong className={connected ? "connected-text" : ""}>{connected ? "Connected" : "Pending"}</strong></button>
           {user.role === "admin" && <button className="settings" onClick={() => { refreshMembers(); setShowAdmin(true); }}>⤤ Invite users</button>}
