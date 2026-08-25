@@ -53,7 +53,7 @@ const RAW: Array<[string, string, number, string]> = [
 export function demoData(): { reviews: DemoReview[]; locations: DemoLocation[] } {
   const now = Date.now();
   const reviews: DemoReview[] = RAW.map(([studio, author, rating, text], index) => {
-    const daysAgo = Math.min(28, (index * 29) % RAW.length);
+    const daysAgo = Math.min(58, (index * 59) % RAW.length);
     const dateISO = new Date(now - daysAgo * 86400000).toISOString();
     return {
       id: `demo-${index}`,
