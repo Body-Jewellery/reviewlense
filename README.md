@@ -37,3 +37,23 @@ GOOGLE_REDIRECT_URI=https://YOUR-RAILWAY-DOMAIN.up.railway.app/api/auth/google/c
 6. Deploy, open the Railway domain, click **Connect now**, choose the Google account that manages Tish Lyon, approve access, and click **Sync now**.
 
 Use Railway variables for secrets. Never commit `.env.local` or paste credentials into chat. The Google account must manage the Tish Lyon Business Profile and its verified locations. The app currently stores workspace records in browser storage; use a database before sharing one workspace across multiple users or devices.
+
+## Access control
+
+ReviewLens is a private workspace. Anyone opening the URL without an invited Google account is sent to the sign-in page.
+
+- `ADMIN_EMAIL` (default `tech@wbj.team`) always has access and can invite other accounts.
+- The admin clicks **Invite users** in the sidebar, adds an email, and that address can sign in.
+- Only the admin can add/remove invited users; everyone else sees the shared, synced data.
+- Persisted state (synced reviews + invite list) lives in `DATA_DIR` (Railway: attach a volume at `/data` and set `DATA_DIR=/data`).
+
+### Google Cloud setup for app sign-in
+
+The same OAuth web client used for Business Profile is reused for sign-in. In Google Cloud **OAuth client → Authorized redirect URIs**, add both:
+
+```
+http://localhost:3000/api/auth/app/callback
+https://YOUR-RAILWAY-DOMAIN.up.railway.app/api/auth/app/callback
+```
+
+Set `APP_REDIRECT_URI` to the matching HTTPS URL in production.

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { encryptSession, googleSession, SESSION_COOKIE } from "@/lib/google-auth";
+import { writeWorkspace } from "@/lib/store";
 
 function sentimentFor(text: string) {
   const lower = text.toLowerCase();
@@ -90,5 +91,7 @@ export async function POST() {
     }
   }
 
-  return NextResponse.json({ reviews, locations, syncedAt: new Date().toISOString(), source: "business-profile" });
+  const payload = { reviews, locations, syncedAt: new Date().toISOString(), source: "business-profile" };
+  writeWorkspace({ reviews, locations, syncedAt: payload.syncedAt });
+  return NextResponse.json(payload);
 }
