@@ -79,6 +79,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [inviteEmail, setInviteEmail] = useState("");
   const [invitePassword, setInvitePassword] = useState("");
   const [locationsOpen, setLocationsOpen] = useState(true);
+  const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -270,9 +271,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
           {[defaultStudios[0], ...locationList].map((studio) => <div className={`studio-row ${activeStudio === studio.name ? "selected" : ""}`} key={studio.name}><button onClick={() => { setActiveStudio(studio.name); setReviewPage(1); }} className="studio-item"><span className={`studio-dot ${studio.tone}`} />{studio.name}<b>{studio.name === "All studios" ? locationList.reduce((total, location) => total + location.count, 0) : studio.count}</b></button></div>)}
         </div>}
         <div className="sidebar-bottom">
-          <button className="api-status" onClick={() => setShowConnect(true)}><span className={connected ? "connected-dot" : ""} /> Google connection <strong className={connected ? "connected-text" : ""}>{connected ? "Connected" : "Pending"}</strong></button>
-          {user.role === "admin" && <button className="settings" onClick={() => { refreshMembers(); setShowAdmin(true); }}>⤤ Invite users</button>}
-          <button className="settings" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? "☾ Dark mode" : "☀ Light mode"}</button>
+          <button className="settings" onClick={() => setShowSettings(true)}>⚙ Settings</button>
           <div className="profile"><span className="avatar">{(user.email[0] || "U").toUpperCase()}</span><span><b>{greeting}</b><small>{user.role === "admin" ? "Admin" : "Member"}</small></span><button className="dots" title="Sign out" onClick={logout}>⇥</button></div>
         </div>
       </aside>
@@ -317,6 +316,34 @@ export default function Dashboard({ user }: { user: AppUser }) {
               )) : <div className="empty-state">No invited members yet.</div>}
             </div>
             <button className="cancel-button" onClick={() => setShowAdmin(false)}>Close</button>
+          </div>
+        </div>
+      )}
+
+      {showSettings && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="connect-modal">
+            <button className="modal-close" onClick={() => setShowSettings(false)}>×</button>
+            <div className="google-mark">⚙</div>
+            <h2>Settings</h2>
+            <p>Workspace preferences for your account.</p>
+            <div className="settings-list">
+              <div className="settings-row">
+                <div><b>Google connection</b><small>{connected ? "Connected to Business Profile" : "Pending — connect the managing account to sync"}</small></div>
+                <button className={connected ? "settings-action done" : "settings-action"} onClick={() => { setShowSettings(false); setShowConnect(true); }}>{connected ? "Manage" : "Connect"}</button>
+              </div>
+              <div className="settings-row">
+                <div><b>Appearance</b><small>{theme === "light" ? "Light mode is on" : "Dark mode is on"}</small></div>
+                <button className="settings-action" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? "☾ Dark" : "☀ Light"}</button>
+              </div>
+              {user.role === "admin" && (
+                <div className="settings-row">
+                  <div><b>Users</b><small>Invite teammates and manage access</small></div>
+                  <button className="settings-action" onClick={() => { refreshMembers(); setShowSettings(false); setShowAdmin(true); }}>Invite users</button>
+                </div>
+              )}
+            </div>
+            <button className="cancel-button" onClick={() => setShowSettings(false)}>Close</button>
           </div>
         </div>
       )}

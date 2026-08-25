@@ -54,5 +54,13 @@ button.studio-toggle { background: none; border: 0; cursor: pointer; width: calc
 .demo-banner b, .demo-banner p { color: #2f5b86; }
 .demo-banner p { color: #5b86ad; }
 button.dots { background: transparent; border: 0; color: #94a09a; font-size: 18px; padding: 4px 6px; cursor: pointer; border-radius: 6px; }
+.settings-list { display: grid; margin: 20px 0; border-top: 1px solid var(--line); }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 2px; border-bottom: 1px solid var(--line); }
+.settings-row b { display: block; font-size: 12px; }
+.settings-row small { display: block; color: #89948d; font-size: 10px; margin-top: 3px; }
+.settings-action { flex-shrink: 0; background: #f1f4f0; color: var(--ink); border-radius: 5px; padding: 8px 12px; font-size: 11px; font-weight: 600; }
+.settings-action:hover { background: #e9eee8; }
+.settings-action.done { background: #edf6ed; color: #3f7a52; }
 button.dots:hover { background: #e9eee8; color: var(--ink); }
 .dark-mode button.dots:hover { background: #2f3e37; color: var(--ink); }
+.dark-mode .settings-row small { color: #a1ada5; }.dark-mode .settings-action { background: #2c3933; color: var(--ink); }.dark-mode .settings-action:hover { background: #34423b; }.dark-mode .settings-action.done { background: #284331; color: #a9ddb2; }
