@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeJson } from "./store";
+import { monthKeyFor } from "./time";
 
 /**
  * Apify bills per review returned, so cost is controlled by asking for fewer
@@ -25,8 +26,9 @@ const HISTORY_LIMIT = 30;
 
 const file = () => path.join(process.env.DATA_DIR || ".data", "sync-usage.json");
 
+/** UK calendar month, so the spend period matches the business's own month. */
 export function monthKey(now: Date) {
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+  return monthKeyFor(now);
 }
 
 export function emptyLedger(now: Date): UsageLedger {

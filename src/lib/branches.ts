@@ -1,3 +1,7 @@
+import { formatDate } from "./time";
+
+export { formatDate };
+
 export const BRANCH_TONES: Record<string, string> = {
   "Oxford Street": "coral",
   Liverpool: "blue",
@@ -24,12 +28,6 @@ export function initialsFor(name: string) {
   return name.split(/\s+/).filter(Boolean).map((word) => word[0]).join("").slice(0, 2).toUpperCase() || "GB";
 }
 
-export function formatDate(iso?: string) {
-  if (!iso) return "Recently";
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "Recently";
-  return parsed.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
-}
 
 /**
  * Branch name -> Google place id, from PLACE_IDS as JSON. Place ids are the

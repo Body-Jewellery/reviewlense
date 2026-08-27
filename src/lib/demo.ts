@@ -1,4 +1,5 @@
 import { sentimentFor, topicsFor } from "./review-classify";
+import { formatDate } from "./time";
 
 type DemoReview = {
   id: string;
@@ -60,7 +61,7 @@ export function demoData(): { reviews: DemoReview[]; locations: DemoLocation[] }
       studio,
       initials: author.slice(0, 2).toUpperCase(),
       author,
-      date: new Date(dateISO).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+      date: formatDate(dateISO),
       dateISO,
       rating,
       text,

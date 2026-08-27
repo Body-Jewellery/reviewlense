@@ -7,10 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import { canReplace, mergeReviews, sourceRank } from "../src/lib/store";
 import type { StoredReview } from "../src/lib/store";
-import { branchName, branchPlaceIds, duplicatePlaceId, formatDate, initialsFor, toneFor } from "../src/lib/branches";
+import { branchName, branchPlaceIds, duplicatePlaceId, initialsFor, toneFor } from "../src/lib/branches";
 import { mapItems } from "../src/lib/apify";
 import { matchesCustomTopic, sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-classify";
 import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
+import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } from "../src/lib/time";
 
 const OXFORD = "ChIJk12yPTwbdkgRg8YQ9H7woZI";
 const LIVERPOOL = "ChIJL_vaIvAhe0gR5N51fKgXSYE";
@@ -261,39 +262,46 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// --- custom date range arithmetic ---------------------------------------------
-// Mirrors windowRange/inWindow in dashboard.tsx. The end date must be inclusive
-// of the whole day, and a backwards range must be tolerated rather than empty.
+// --- UK time handling ---------------------------------------------------------
+// Everyone using this dashboard is in the UK, and review timestamps are stored
+// as UTC, so every boundary and every rendered date must resolve in Europe/London.
 {
-  const DAY = 86400000;
-  const range = (fromInput: string, toInput: string) => {
-    let from = fromInput;
-    let to = toInput;
-    if (from && to && from > to) [from, to] = [to, from];
-    const parsedFrom = from ? Date.parse(`${from}T00:00:00Z`) : NaN;
-    const parsedTo = to ? Date.parse(`${to}T00:00:00Z`) + DAY - 1 : NaN;
-    return {
-      from: Number.isNaN(parsedFrom) ? 0 : parsedFrom,
-      to: Number.isNaN(parsedTo) ? Number.MAX_SAFE_INTEGER : parsedTo,
-    };
-  };
-  const within = (iso: string | undefined, r: { from: number; to: number }) => {
-    if (!iso) return true;
-    const t = Date.parse(iso);
-    return Number.isNaN(t) || (t >= r.from && t <= r.to);
-  };
+  const HOUR = 3600000;
 
-  const june = range("2026-06-01", "2026-06-30");
-  assert.equal(within("2026-06-01T00:00:00Z", june), true, "start of the from-day is included");
-  assert.equal(within("2026-06-30T23:59:00Z", june), true, "the to-day is inclusive to its end");
-  assert.equal(within("2026-07-01T00:01:00Z", june), false, "the next day is out");
-  assert.equal(within("2026-05-31T23:00:00Z", june), false, "the previous day is out");
-  assert.equal(within(undefined, june), true, "an undated review is never hidden by a window");
-  assert.equal(within("not-a-date", june), true, "an unparseable date is never hidden either");
+  // Summer: London is UTC+1, so a UK day starts the previous evening in UTC.
+  assert.equal(new Date(zonedDayStart("2026-06-30")).toISOString(), "2026-06-29T23:00:00.000Z");
+  assert.equal(new Date(zonedDayEnd("2026-06-30")).toISOString(), "2026-06-30T22:59:59.999Z");
 
-  assert.deepEqual(range("2026-06-30", "2026-06-01"), june, "a backwards range is swapped, not emptied");
-  assert.equal(within("2020-01-01T00:00:00Z", range("", "2026-06-30")), true, "no from means no lower bound");
-  assert.equal(within("2030-01-01T00:00:00Z", range("2026-06-01", "")), true, "no to means no upper bound");
+  // Winter: London is UTC+0, so UK days and UTC days coincide.
+  assert.equal(new Date(zonedDayStart("2026-01-31")).toISOString(), "2026-01-31T00:00:00.000Z");
+  assert.equal(new Date(zonedDayEnd("2026-01-31")).toISOString(), "2026-01-31T23:59:59.999Z");
+
+  // The two DST transition days are not 24 hours long. A fixed 24-hour span
+  // spilled into 30 March and cut the last hour off 25 October.
+  const dayLength = (date: string) => (zonedDayEnd(date) - zonedDayStart(date) + 1) / HOUR;
+  assert.equal(dayLength("2026-03-29"), 23, "clocks go forward: a 23-hour day");
+  assert.equal(dayLength("2026-10-25"), 25, "clocks go back: a 25-hour day");
+  assert.equal(dayLength("2026-06-30"), 24);
+  assert.equal(dayLength("2026-01-31"), 24);
+
+  assert.equal(Number.isNaN(zonedDayStart("not-a-date")), true);
+  assert.equal(Number.isNaN(zonedDayEnd("not-a-date")), true);
+
+  // Rendering: the same stored timestamp must read the same on the server
+  // (Railway runs UTC) and in a UK browser.
+  assert.equal(formatDate("2026-06-30T23:30:00Z"), "01 Jul 2026", "23:30 UTC on 30 June is already 1 July in BST");
+  assert.equal(formatDate("2026-06-30T22:30:00Z"), "30 Jun 2026");
+  assert.equal(formatDate("2026-01-15T23:30:00Z"), "15 Jan 2026", "no shift under GMT");
+  assert.equal(formatDate(undefined), "Recently");
+  assert.equal(formatDate("not-a-date"), "Recently");
+
+  // The spend ledger's month is the UK month, so a run late on 30 June in BST
+  // counts against July - the business's own month, not UTC's.
+  assert.equal(monthKeyFor(new Date("2026-06-30T23:30:00Z")), "2026-07");
+  assert.equal(monthKeyFor(new Date("2026-06-30T22:30:00Z")), "2026-06");
+
+  assert.equal(zoneOffsetMs(Date.parse("2026-06-15T12:00:00Z")) / HOUR, 1, "BST is UTC+1");
+  assert.equal(zoneOffsetMs(Date.parse("2026-01-15T12:00:00Z")) / HOUR, 0, "GMT is UTC+0");
 }
 
 console.log("selfcheck OK");
