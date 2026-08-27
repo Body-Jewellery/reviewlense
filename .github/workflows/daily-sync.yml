@@ -1,0 +1,57 @@
+name: Daily review sync
+
+# Pulls new reviews once a day. Railway cron would need a second service whose
+# only job is to exit after one curl; a scheduled workflow does the same for free.
+on:
+  schedule:
+    - cron: "0 3 * * *" # 03:00 UTC daily
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Backfill full review history instead of the newest page"
+        type: boolean
+        default: false
+      branch:
+        description: "Limit to one branch (blank = all)"
+        type: string
+        default: ""
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Trigger sync
+        env:
+          APP_URL: ${{ vars.REVIEWLENS_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          FULL: ${{ inputs.full }}
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "::error::CRON_SECRET repository secret is not set"
+            exit 1
+          fi
+          url="${APP_URL:-https://reviewlens-production-be04.up.railway.app}/api/sync"
+          query=""
+          [ "${FULL:-false}" = "true" ] && query="?full=1"
+          if [ -n "${BRANCH:-}" ]; then
+            encoded=$(printf '%s' "$BRANCH" | jq -sRr @uri)
+            [ -z "$query" ] && query="?branch=$encoded" || query="$query&branch=$encoded"
+          fi
+
+          status=$(curl -sS --max-time 900 -o body.json -w '%{http_code}' \
+            -X POST -H "x-cron-secret: $CRON_SECRET" "$url$query")
+
+          echo "HTTP $status"
+          jq '{source, syncedAt, reviews: (.reviews // [] | length), locations: (.locations // [] | length), errors, skipped, error}' body.json 2>/dev/null || cat body.json
+
+          if [ "$status" != "200" ]; then
+            echo "::error::sync returned HTTP $status"
+            exit 1
+          fi
+          # A partial pull still stores data, but it must not pass silently.
+          if [ "$(jq '(.errors // []) | length' body.json)" != "0" ]; then
+            echo "::warning::sync completed with per-location errors"
+          fi
