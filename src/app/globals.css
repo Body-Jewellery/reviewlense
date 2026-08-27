@@ -123,3 +123,13 @@ button { cursor: pointer; }
 .topic-delete:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
 .dark-mode .topic-row:hover .topic-delete, .dark-mode .topic-delete:focus-visible { color: #8b978f; }
 .dark-mode .topic-delete:hover { color: #ffb09c; background: #3a2b27; }
+
+/* Artist ranking reuses the topic-bar layout; coral marks it as artist data,
+   matching the artist tags in the review feed. */
+.rank-heading { margin-top: 4px; }
+.rank-bars .topic-bar em { background: var(--coral); }
+.rank-bars .topic-bar.active { background: #f5e7e2; }
+.rank-bars .empty-state { padding: 18px; font-size: 11px; }
+.rank-note { margin: 2px 0 0; color: #9aa49d; font: 9px 'DM Mono', monospace; }
+.dark-mode .rank-bars .topic-bar.active { background: #3a2b27; }
+.dark-mode .rank-note { color: #7d8a82; }
