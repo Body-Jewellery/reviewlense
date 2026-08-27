@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ReviewLens | Google review intelligence",
-  description: "Monitor piercing studio reviews, artist mentions, and guest sentiment.",
+  title: "ReviewLens | Tish Lyon review intelligence",
+  description: "Monitor Tish Lyon studio reviews, artist mentions, and guest sentiment.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
