@@ -207,7 +207,7 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   process.env.ADMIN_EMAILS = "hemant@wbj.team,admin@tishlyon.com";
   process.env.ADMIN_PASSWORD = "first-password";
 
-  const { authenticate, ensureAdmin, listUsers, addUser } = await import("../src/lib/app-auth");
+  const { authenticate, ensureAdmin, listUsers, addUser, setPassword } = await import("../src/lib/app-auth");
 
   ensureAdmin();
   assert.deepEqual(listUsers().map((user) => user.email).sort(), ["admin@tishlyon.com", "hemant@wbj.team"]);
@@ -223,6 +223,13 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(authenticate("hemant@wbj.team", "rotated-password")?.role, "admin");
   assert.equal(authenticate("staff@tishlyon.com", "staff-password")?.email, "staff@tishlyon.com", "member passwords are untouched");
   assert.equal(authenticate("staff@tishlyon.com", "rotated-password"), null, "members must not inherit the admin password");
+
+  // Admin-driven reset is the only password-recovery path; pin it.
+  setPassword("staff@tishlyon.com", "a-new-staff-pass");
+  assert.equal(authenticate("staff@tishlyon.com", "staff-password"), null, "reset must invalidate the old password");
+  assert.equal(authenticate("staff@tishlyon.com", "a-new-staff-pass")?.email, "staff@tishlyon.com");
+  assert.throws(() => setPassword("staff@tishlyon.com", "short"), /at least 10/, "reset enforces the minimum length");
+  assert.throws(() => setPassword("nobody@tishlyon.com", "long-enough-pass"), /No account/);
 
   JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8"));
   fs.rmSync(dir, { recursive: true, force: true });

@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { appUser } from "@/lib/app-auth";
 import { callbackUrl, encryptSession, SESSION_COOKIE, STATE_COOKIE } from "@/lib/google-auth";
 import { cookies } from "next/headers";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
+  if ((await appUser())?.role !== "admin") return NextResponse.redirect(new URL("/login", url.origin));
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   const cookieStore = await cookies();

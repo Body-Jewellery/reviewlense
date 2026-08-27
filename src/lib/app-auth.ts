@@ -6,6 +6,9 @@ import { writeJson } from "./store";
 
 export const APP_COOKIE = "reviewlens_user";
 
+/** Admins pick member passwords by hand, so 6 was too short to be meaningful. */
+export const MIN_PASSWORD_LENGTH = 10;
+
 /** Every address here gets the admin role. ADMIN_EMAIL stays supported as a single-value alias. */
 export const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || process.env.ADMIN_EMAIL || "hemant@wbj.team")
   .split(",")
@@ -22,8 +25,17 @@ export type AppUser = { email: string; role: "admin" | "member" };
 
 type StoredUser = { email: string; hash: string; role: "admin" | "member" };
 
+/** Sessions older than this are rejected regardless of the cookie's own maxAge. */
+export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
 function key() {
-  return crypto.createHash("sha256").update(process.env.GOOGLE_SESSION_SECRET || process.env.GOOGLE_CLIENT_SECRET || "development-only-change-me").digest();
+  const secret = process.env.GOOGLE_SESSION_SECRET || process.env.GOOGLE_CLIENT_SECRET;
+  // Without this the fallback below is a constant published in this repo, and
+  // anyone could mint an admin cookie without ever logging in.
+  if (!secret && process.env.NODE_ENV === "production") {
+    throw new Error("GOOGLE_SESSION_SECRET must be set in production - it signs login cookies.");
+  }
+  return crypto.createHash("sha256").update(secret || "development-only-change-me").digest();
 }
 
 function encode(value: Buffer | string) {
@@ -53,10 +65,18 @@ export function verifyValue<T>(value: string | undefined): T | null {
   }
 }
 
+/**
+ * The cookie is a bearer token, so a valid signature alone is not enough:
+ * without these two checks a copied cookie authenticates forever, and revoking
+ * a user's access does nothing until their cookie happens to expire.
+ */
 export async function appUser(): Promise<AppUser | null> {
   const cookieStore = await cookies();
-  const payload = verifyValue<{ email?: string }>(cookieStore.get(APP_COOKIE)?.value);
-  if (!payload?.email) return null;
+  const payload = verifyValue<{ email?: string; issuedAt?: number }>(cookieStore.get(APP_COOKIE)?.value);
+  if (!payload?.email || !payload.issuedAt) return null;
+  if (Date.now() - payload.issuedAt > SESSION_MAX_AGE_MS) return null;
+  // Removing a user must take effect on their next request, not in 30 days.
+  if (!findUser(payload.email)) return null;
   return { email: payload.email, role: isAdminEmail(payload.email) ? "admin" : "member" };
 }
 
@@ -99,7 +119,16 @@ export function writeUsers(users: StoredUser[]) {
  * a persistent volume, so a stored admin hash that no longer matches is replaced.
  * There is no in-app password change, so the environment cannot clobber one.
  */
+let reconciledFor: string | null = null;
+
 export function ensureAdmin() {
+  // Reconciling costs one synchronous scrypt per admin. Doing that on every
+  // login POST turns a burst of failed logins into a whole-app stall, so redo
+  // it only when the admin config actually changes.
+  const configKey = JSON.stringify([process.env.ADMIN_EMAILS, process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD]);
+  if (reconciledFor === configKey) return;
+  reconciledFor = configKey;
+
   const users = readUsers();
   const password = process.env.ADMIN_PASSWORD;
   let changed = false;
@@ -135,21 +164,38 @@ export function findUser(email: string) {
   return readUsers().find((user) => user.email.toLowerCase() === email.toLowerCase());
 }
 
+/** Hashed once at startup so an unknown email costs the same scrypt as a known one. */
+const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString("hex"));
+
 export function authenticate(email: string, password: string): AppUser | null {
   ensureAdmin();
   const user = findUser(email);
-  if (!user) return null;
-  if (!verifyPassword(password, user.hash)) return null;
+  // Always verify against something. Returning early on an unknown email made
+  // the response measurably faster and leaked which addresses have accounts.
+  const ok = verifyPassword(password, user?.hash ?? DUMMY_HASH);
+  if (!user || !ok) return null;
   return { email: user.email, role: isAdminEmail(user.email) ? "admin" : "member" };
 }
 
+/** Admin-driven reset. There is no self-service flow: no mail is configured. */
+export function setPassword(email: string, password: string) {
+  if (!password || password.length < MIN_PASSWORD_LENGTH) throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+  const users = readUsers();
+  const user = users.find((entry) => entry.email.toLowerCase() === email.trim().toLowerCase());
+  if (!user) throw new Error("No account with that email.");
+  user.hash = hashPassword(password);
+  writeUsers(users);
+}
+
 export function listUsers() {
-  return readUsers().map((user) => ({ email: user.email, role: user.role }));
+  // Derive the role rather than trusting the stored one, which goes stale when
+  // an address is added to or dropped from ADMIN_EMAILS.
+  return readUsers().map((user) => ({ email: user.email, role: isAdminEmail(user.email) ? "admin" : "member" }));
 }
 
 export function addUser(email: string, password: string) {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("Enter a valid email address.");
-  if (!password || password.length < 6) throw new Error("Password must be at least 6 characters.");
+  if (!password || password.length < MIN_PASSWORD_LENGTH) throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
   const users = readUsers();
   const normalized = email.trim().toLowerCase();
   if (users.some((user) => user.email.toLowerCase() === normalized)) throw new Error("That email already has access.");

@@ -21,12 +21,20 @@ export function sentimentFor(text: string, rating?: number): "Positive" | "Neutr
   return "Neutral";
 }
 
+/**
+ * Word-boundary anchored, like the sentiment lists above. Without \b these were
+ * substring matches, and at a piercing studio that is catastrophic: "studio"
+ * contains "stud" and "reassuring" contains "ring", so most reviews were tagged
+ * Jewellery selection. "team" likewise matched "steam".
+ */
+const TOPIC_PATTERNS: Array<[RegExp, string]> = [
+  [/\b(clean|cleanliness|hygiene|hygienic|sterile|sterilised|sterilized|safe|safety|spotless|immaculate)\b/, "Hygiene & safety"],
+  [/\b(aftercare|heal|heals|healed|healing)\b/, "Aftercare"],
+  [/\b(jewell?ery|gold|silver|titanium|rings?|studs?|earrings?|hoops?)\b/, "Jewellery selection"],
+  [/\b(artist|artists|piercer|piercers|pierced|piercing|piercings|staff|team|therapist)\b/, "Artist experience"],
+];
+
 export function topicsFor(text: string): string[] {
   const lower = text.toLowerCase();
-  const topics: string[] = [];
-  if (/clean|hygiene|sterile|safe|spotless|immaculate/.test(lower)) topics.push("Hygiene & safety");
-  if (/aftercare|heal|healing/.test(lower)) topics.push("Aftercare");
-  if (/jewell?ery|gold|silver|ring|stud/.test(lower)) topics.push("Jewellery selection");
-  if (/artist|piercer|piercing|staff|team/.test(lower)) topics.push("Artist experience");
-  return topics;
+  return TOPIC_PATTERNS.filter(([pattern]) => pattern.test(lower)).map(([, topic]) => topic);
 }

@@ -7,7 +7,7 @@ import { canReplace, mergeReviews, readWorkspace, writeWorkspace } from "@/lib/s
 import type { ReviewSource, StoredLocation, StoredReview } from "@/lib/store";
 import { sentimentFor, topicsFor } from "@/lib/review-classify";
 import { BUSINESS_NAME, branchName, formatDate, initialsFor, toneFor } from "@/lib/branches";
-import { checkGate, estimatedCost, recordRun, reviewsStartDate, writeLedger } from "@/lib/sync-budget";
+import { checkGate, estimatedCost, readLedger, recordRun, reviewsStartDate, writeLedger } from "@/lib/sync-budget";
 import type { UsageLedger } from "@/lib/sync-budget";
 import { fetchApifyReviews } from "@/lib/apify";
 import { fetchPlacesReviews } from "@/lib/places";
@@ -50,7 +50,9 @@ function persist(source: ReviewSource, reviews: StoredReview[], locations: Store
       body: { ...stored, skipped: `Kept existing ${stored.source} data - refusing to overwrite it with ${source}.` },
     };
   }
-  const sameSource = stored.source === source;
+  // A partial pull (some locations errored) merges instead of replacing, so a
+  // 1-of-5 success cannot delete the other four branches' stored reviews.
+  const sameSource = stored.source === source || errors.length > 0;
   const payload = {
     reviews: mergeReviews(sameSource ? stored.reviews : [], reviews),
     locations: mergeLocations(sameSource ? stored.locations : [], locations),
@@ -177,13 +179,15 @@ async function fetchBusinessProfile(accessToken: string) {
 
 export async function POST(request: Request) {
   const cron = cronAuth(request);
-  if (cron !== "ok" && !(await appUser())) {
+  // Sync spends money and rewrites the shared dataset, so humans need the admin
+  // role, not just a session. The cron secret stands in for an admin.
+  if (cron !== "ok" && (await appUser())?.role !== "admin") {
     const error = cron === "unconfigured"
       ? "Scheduled sync is not configured: CRON_SECRET is unset on the server."
       : cron === "mismatch"
         ? "x-cron-secret does not match the server's CRON_SECRET."
-        : "Sign in required.";
-    return NextResponse.json({ error, cronAuth: cron }, { status: 401 });
+        : "Admin access required.";
+    return NextResponse.json({ error, cronAuth: cron }, { status: cron === "absent" ? 403 : 401 });
   }
 
   // ?full=1 backfills complete review history; the default keeps daily syncs cheap.
@@ -208,9 +212,6 @@ export async function POST(request: Request) {
   }
 
   // Apify bills per returned review, so every paid run passes the gate first:
-  // paused, monthly budget, and minimum interval. force covers a backfill or a
-  // deliberate "sync now", and still respects paused and budget.
-  // Apify bills per returned review, so every paid run passes the gate first:
   // paused, monthly budget, then minimum interval. force covers a backfill or a
   // deliberate "sync now" and still respects paused and budget.
   const gate = checkGate({ force: full || params.get("force") === "1" });
@@ -220,6 +221,21 @@ export async function POST(request: Request) {
       { status: gate.status },
     );
   }
+
+  // Refuse BEFORE spending: once Google is connected, business-profile outranks
+  // apify and persist() would 409 the result - after Apify had already billed it.
+  const stored = readWorkspace();
+  if (!canReplace("apify", stored.source, stored.reviews.length)) {
+    return NextResponse.json(
+      { ...stored, skipped: `Kept existing ${stored.source} data - an apify sync cannot replace it. Reconnect Google to sync.`, usage: usageSummary(gate.ledger) },
+      { status: 409 },
+    );
+  }
+
+  // Reserve the attempt before the paid call. Written afterwards, a crash or a
+  // concurrent run leaves lastRunAt stale, and the interval gate lets the next
+  // tick spend again immediately.
+  writeLedger({ ...gate.ledger, lastRunAt: new Date().toISOString() });
 
   const startDate = full ? null : reviewsStartDate(gate.ledger);
   const window = startDate ? `reviews since ${startDate}` : "full history";
@@ -233,7 +249,9 @@ export async function POST(request: Request) {
     const before = readWorkspace();
     const known = new Set(before.source === "apify" ? before.reviews.map((review) => review.id) : []);
     const newReviews = apify.reviews.filter((review) => !known.has(review.id)).length;
-    const ledger = recordRun(gate.ledger, apify.fetched, newReviews);
+    // Re-read the ledger: a run that raced this one has updated it since the
+    // gate, and merging into the stale snapshot would under-count the spend.
+    const ledger = recordRun(readLedger(), apify.fetched, newReviews);
     writeLedger(ledger);
     const usage = usageSummary(ledger);
 

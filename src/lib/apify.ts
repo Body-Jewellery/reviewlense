@@ -126,7 +126,9 @@ export async function fetchApifyReviews(options: {
     reviewsOrigin: "google",
     language: "en",
     personalData: true,
-    maxReviews: options.maxReviews ?? Number(process.env.APIFY_MAX_REVIEWS) ?? 50,
+    // || not ??: Number(undefined) is NaN, which ?? passes through and JSON
+    // serialises as null - i.e. no ceiling at all, on every routine sync.
+    maxReviews: options.maxReviews || Number(process.env.APIFY_MAX_REVIEWS) || 50,
   };
   if (options.startDate) input.reviewsStartDate = options.startDate;
 
@@ -141,6 +143,9 @@ export async function fetchApifyReviews(options: {
     });
     if (!response.ok) throw new Error(`Apify ${response.status}: ${(await response.text()).slice(0, 200)}`);
     items = await response.json() as ApifyItem[];
+    // A 200 carrying an error object instead of an array must not throw later in
+    // mapItems - by then the run has been billed and the ledger not yet written.
+    if (!Array.isArray(items)) throw new Error(`Apify returned a non-array body: ${JSON.stringify(items).slice(0, 200)}`);
   } catch (error) {
     return { reviews: [], locations: [], fetched: 0, errors: [error instanceof Error ? error.message : "Apify run failed."] };
   }

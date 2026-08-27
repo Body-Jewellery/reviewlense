@@ -70,7 +70,6 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [activeFilter, setActiveFilter] = useState("Priority");
   const [showConnect, setShowConnect] = useState(false);
   const [showNotice, setShowNotice] = useState(true);
-  const [showNotifications, setShowNotifications] = useState(false);
   const [toast, setToast] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [hydrated, setHydrated] = useState(false);
@@ -102,6 +101,12 @@ export default function Dashboard({ user }: { user: AppUser }) {
       if (savedTopics) setTopics(JSON.parse(savedTopics));
       if (savedRewards) setRewardShortlist(JSON.parse(savedRewards));
       setHydrated(true);
+      const googleStatus = new URLSearchParams(window.location.search).get("google");
+      if (googleStatus && googleStatus !== "connected") {
+        setToast(googleStatus === "missing-config" ? "Google OAuth is not configured on the server." : `Google connection failed (${googleStatus}). Try again.`);
+      } else if (googleStatus === "connected") {
+        setToast("Google connected.");
+      }
       fetch("/api/auth/google/status").then((response) => response.json()).then((data: { connected?: boolean }) => setConnected(Boolean(data.connected))).catch(() => setConnected(false));
       fetch("/api/data").then((response) => response.json()).then((data: { reviews?: StoredReview[]; locations?: StoredLocation[]; syncedAt?: string | null; source?: string }) => {
         if (data.reviews?.length) setReviewList(data.reviews as Review[]);
@@ -226,9 +231,13 @@ export default function Dashboard({ user }: { user: AppUser }) {
   async function syncReviews() {
     setSyncing(true);
     try {
-      const response = await fetch("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ locations: locationList }) });
-      const data = await response.json() as { reviews?: Review[]; locations?: Studio[]; syncedAt?: string; error?: string };
-      if (!response.ok) throw new Error(data.error || "Google sync failed.");
+      // force=1 skips the minimum-interval gate for this deliberate click; the
+      // pause and monthly-budget gates still apply server side.
+      const response = await fetch("/api/sync?force=1", { method: "POST" });
+      const data = await response.json() as { reviews?: Review[]; locations?: Studio[]; syncedAt?: string; source?: string; error?: string; skipped?: string; errors?: string[] };
+      // Cost-control refusals (paused, budget, kept-existing-data) arrive as
+      // {skipped}, not {error} - they are the guards working, not failures.
+      if (!response.ok) throw new Error(data.error || data.skipped || "Google sync failed.");
       const nextReviews = data.reviews || [];
       const syncedAt = data.syncedAt || new Date().toISOString();
       setReviewList(nextReviews);
@@ -240,7 +249,10 @@ export default function Dashboard({ user }: { user: AppUser }) {
         setLocationList(merged);
       }
       setLastSynced(syncedAt);
-      setToast(`${nextReviews.length} real review${nextReviews.length === 1 ? "" : "s"} synced.`);
+      // Without this the demo banner never shows after a sync that fell back to
+      // demo data - fabricated reviews would present as live ones.
+      setDataSource(data.source || "");
+      setToast(data.errors?.length ? `Synced with issues: ${data.errors.join(" ")}` : `${nextReviews.length} review${nextReviews.length === 1 ? "" : "s"} synced.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Google sync failed.");
     } finally {
@@ -269,9 +281,19 @@ export default function Dashboard({ user }: { user: AppUser }) {
     else { const data = await response.json().catch(() => null); setToast(data?.error || "Could not invite user."); }
   }
 
+  async function resetPassword(email: string) {
+    const password = window.prompt(`New password for ${email} (min 10 characters):`);
+    if (!password) return;
+    const response = await fetch("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password, action: "reset" }) });
+    const data = await response.json().catch(() => ({}));
+    setToast(response.ok ? `Password reset for ${email}.` : data.error || "Could not reset password.");
+  }
+
   async function removeUser(email: string) {
+    if (!window.confirm(`Remove access for ${email}?`)) return;
     const response = await fetch("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, action: "remove" }) });
     if (response.ok) refreshMembers();
+    else setToast((await response.json().catch(() => ({}))).error || "Could not remove user.");
   }
 
   const greeting = user.email.split("@")[0].replace(/[._]/g, " ");
@@ -293,12 +315,12 @@ export default function Dashboard({ user }: { user: AppUser }) {
         </div>}
         <div className="sidebar-bottom">
           <button className="settings" onClick={() => setShowSettings(true)}>⚙ Settings</button>
-          <div className="profile"><span className="avatar">{(user.email[0] || "U").toUpperCase()}</span><span><b>{greeting}</b><small>{user.role === "admin" ? "Admin" : "Member"}</small></span><button className="dots" title="Sign out" onClick={logout}>⇥</button></div>
+          <div className="profile"><span className="avatar">{(user.email[0] || "U").toUpperCase()}</span><span><b>{greeting}</b><small>{user.email} · {user.role === "admin" ? "Admin" : "Member"}</small></span><button className="dots" onClick={logout}>Sign out</button></div>
         </div>
       </aside>
 
       <main className="main-content">
-        <header className="topbar"><div><p className="eyebrow">TISH LYON · REVIEW INTELLIGENCE</p><h1>Good morning, {greeting.charAt(0).toUpperCase() + greeting.slice(1)} <span>✦</span></h1></div><div className="top-actions"><div className="notification-wrap"><button className="icon-button" title="Notifications" onClick={() => setShowNotifications(!showNotifications)}>◌<i /></button>{showNotifications && <div className="notification-popover"><b>No new notifications</b><span>Everything is caught up.</span></div>}</div><button className="secondary-button" onClick={exportCsv}>↓ Export CSV</button></div></header>
+        <header className="topbar"><div><p className="eyebrow">TISH LYON · REVIEW INTELLIGENCE</p><h1>Good morning, {greeting.charAt(0).toUpperCase() + greeting.slice(1)} <span>✦</span></h1></div><div className="top-actions"><button className="secondary-button" onClick={exportCsv}>↓ Export CSV</button></div></header>
 
         {showNotice && !liveMode && <section className="notice"><span className="notice-icon">i</span><div><b>Preview mode: sample reviews are shown</b><p>Connect the Google account that manages Tish Lyon to load all five branch locations and their reviews.</p></div><button className="notice-action" onClick={() => setShowConnect(true)}>Connect Google <span>→</span></button><button className="close-notice" onClick={() => setShowNotice(false)}>×</button></section>}
 
@@ -309,9 +331,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
 
         <section className="metrics"><div className="metric-card"><span className="metric-label">Reviews monitored</span><strong>{dataReviews.length}</strong><small className="neutral-stat">{liveMode ? (reviewList.length ? "From synced public reviews" : "No reviews returned") : "Preview data"}</small><div className="sparkline coral-line" /></div><div className="metric-card"><span className="metric-label">5-star mentions</span><strong>{dataReviews.filter((review) => review.rating === 5 && extractArtistMention(review.text)).length}</strong><small className="neutral-stat">{liveMode ? "Extracted from reviews" : "Preview data"}</small><div className="sparkline gold-line" /></div><div className="metric-card"><span className="metric-label">Avg. rating</span><strong>{dataReviews.length ? (dataReviews.reduce((sum, review) => sum + review.rating, 0) / dataReviews.length).toFixed(1) : "—"} <small>{dataReviews.length ? "/ 5" : ""}</small></strong><small className="neutral-stat">{liveMode ? "Across synced reviews" : "Preview data"}</small><div className="sparkline green-line" /></div><div className="metric-card"><span className="metric-label">Positive sentiment</span><strong>{dataReviews.length ? `${Math.round(dataReviews.filter((review) => review.sentiment === "Positive").length / dataReviews.length * 100)}%` : "—"}</strong><small className="neutral-stat">{liveMode ? "Across synced reviews" : "Preview data"}</small><div className="sparkline blue-line" /></div></section>
 
-        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{liveMode ? "Priority reviews" : "Review preview"}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "Sample data shown until public sync"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setToast("Showing all available reviews."); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{dataReviews.filter((review) => review.rating === 5 && extractArtistMentions(review.text).length > 0).length}</span>}</button>)}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = extractArtistMentions(review.text); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className="sentiment-pill">{review.sentiment}</span></div><p className="review-text">{review.text}</p><div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div><button className="review-menu" onClick={() => setToast(`Review by ${review.author} selected.`)}>...</button></div></article>; }) : <div className="empty-state">{liveMode ? "No reviews returned for these locations." : "No reviews match this filter."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (reviewPage - 1) * reviewsPerPage + 1 : 0}–{Math.min(reviewPage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={reviewPage === 1} onClick={() => setReviewPage((page) => Math.max(1, page - 1))}>←</button><b>Page {reviewPage} of {totalReviewPages}</b><button disabled={reviewPage === totalReviewPages} onClick={() => setReviewPage((page) => Math.min(totalReviewPages, page + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>Reward shortlist · one event per customer review</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => extractArtistMentions(review.text).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No 5-star artist mentions yet.</div>}</div></section>
+        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{liveMode ? "Priority reviews" : "Review preview"}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "Sample data shown until public sync"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setToast("Showing all available reviews."); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{dataReviews.filter((review) => review.rating === 5 && extractArtistMentions(review.text).length > 0).length}</span>}</button>)}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = extractArtistMentions(review.text); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div><p className="review-text">{review.text}</p><div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{liveMode ? "No reviews returned for these locations." : "No reviews match this filter."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (reviewPage - 1) * reviewsPerPage + 1 : 0}–{Math.min(reviewPage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={reviewPage === 1} onClick={() => setReviewPage((page) => Math.max(1, page - 1))}>←</button><b>Page {reviewPage} of {totalReviewPages}</b><button disabled={reviewPage === totalReviewPages} onClick={() => setReviewPage((page) => Math.min(totalReviewPages, page + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>Reward shortlist · one event per customer review</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => extractArtistMentions(review.text).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No 5-star artist mentions yet.</div>}</div></section>
 
-          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>Across all locations · last 60 days</p></div><button className="more-button" onClick={() => setToast("Sentiment export is ready for the next release.")}>...</button></div><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend"><span><i className="legend-dot positive" />Positive <b>{sentimentCounts.Positive}</b></span><span><i className="legend-dot neutral" />Neutral <b>{sentimentCounts.Neutral}</b></span><span><i className="legend-dot negative" />Negative <b>{sentimentCounts.Negative}</b></span></div></div><div className="topic-heading"><h3>What guests talk about</h3><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{topicCounts.map((item) => <div key={item.topic}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></div>)}</div><button className="insight-link" onClick={() => setToast("Insights will populate after reviews are synced.")}>Explore full insights <span>→</span></button></aside></section>
+          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>Across all locations · last 60 days</p></div></div><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend"><span><i className="legend-dot positive" />Positive <b>{sentimentCounts.Positive}</b></span><span><i className="legend-dot neutral" />Neutral <b>{sentimentCounts.Neutral}</b></span><span><i className="legend-dot negative" />Negative <b>{sentimentCounts.Negative}</b></span></div></div><div className="topic-heading"><h3>What guests talk about</h3><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{topicCounts.map((item) => <div key={item.topic}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></div>)}</div></aside></section>
         <footer>Last synced <b>{syncing ? "Syncing now..." : lastSynced ? new Date(lastSynced).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "Never"}</b><span>·</span><button onClick={syncReviews}>{syncing ? "Please wait" : "Sync now"}</button></footer>
         {toast && <div className="toast" role="status">{toast}</div>}
       </main>
@@ -325,14 +347,14 @@ export default function Dashboard({ user }: { user: AppUser }) {
             <p>Set an email and password for each person. The admin ({user.email}) always has access.</p>
             <div className="topic-editor">
               <input value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} onKeyDown={(event) => event.key === "Enter" && inviteUser()} placeholder="name@wbj.team" />
-              <input type="password" value={invitePassword} onChange={(event) => setInvitePassword(event.target.value)} onKeyDown={(event) => event.key === "Enter" && inviteUser()} placeholder="Temp password (min 6)" />
+              <input type="password" value={invitePassword} onChange={(event) => setInvitePassword(event.target.value)} onKeyDown={(event) => event.key === "Enter" && inviteUser()} placeholder="Temp password (min 10)" />
               <button onClick={inviteUser}>Invite</button>
             </div>
             <div className="artist-list">
               {members.length ? members.map((member) => (
                 <div className="artist-card" key={member.email}>
                   <div className="artist-card-top"><span className="artist-badge">✉</span><div><b>{member.email}</b><small>{member.role === "admin" ? "Admin" : "Member"}</small></div></div>
-                  {member.role !== "admin" && <button onClick={() => removeUser(member.email)}>Remove access <span>×</span></button>}
+                  {member.role !== "admin" && <><button onClick={() => resetPassword(member.email)}>Reset password</button><button onClick={() => removeUser(member.email)}>Remove access <span>×</span></button></>}
                 </div>
               )) : <div className="empty-state">No invited members yet.</div>}
             </div>

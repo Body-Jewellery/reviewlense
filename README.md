@@ -36,13 +36,13 @@ GOOGLE_REDIRECT_URI=https://YOUR-RAILWAY-DOMAIN.up.railway.app/api/auth/google/c
 5. In Google Cloud, add that exact HTTPS callback URL to the OAuth client.
 6. Deploy, open the Railway domain, click **Connect now**, choose the Google account that manages Tish Lyon, approve access, and click **Sync now**.
 
-Use Railway variables for secrets. Never commit `.env.local` or paste credentials into chat. The Google account must manage the Tish Lyon Business Profile and its verified locations. The app currently stores workspace records in browser storage; use a database before sharing one workspace across multiple users or devices.
+Use Railway variables for secrets. Never commit `.env.local` or paste credentials into chat. The Google account must manage the Tish Lyon Business Profile and its verified locations. The app currently stores workspace records as JSON under `DATA_DIR`; use a database before sharing one workspace across multiple users or devices.
 
 ## Access control
 
 ReviewLens is a private workspace. Anyone opening the URL without a valid password session is sent to the sign-in page.
 
-- The admin account (`ADMIN_EMAIL`, default `hemant@wbj.team`) is seeded on first start with `ADMIN_PASSWORD` (`ReviewLens2026!wbj`). **Change it after first sign-in.**
+- Admin accounts are listed in `ADMIN_EMAILS` (comma-separated) and seeded from `ADMIN_PASSWORD`, which must be set in the deployment environment. `ADMIN_PASSWORD` stays authoritative: changing it there changes the password on the next sign-in.
 - The admin clicks **Invite users** in the sidebar, sets an email + password, and that person can sign in.
 - Only the admin can add/remove invited users; everyone else sees the shared, synced data.
 - Persisted state (synced reviews + user list) lives in `DATA_DIR` (Railway: attach a volume at `/data` and set `DATA_DIR=/data`).

@@ -65,7 +65,12 @@ export function writeJson(target: string, data: unknown) {
 
 export function readWorkspace(): WorkspaceData {
   try {
-    return JSON.parse(fs.readFileSync(file(), "utf8")) as WorkspaceData;
+    const parsed = JSON.parse(fs.readFileSync(file(), "utf8")) as WorkspaceData;
+    // {} or null parse fine and then stored.reviews.length throws downstream.
+    if (!parsed || !Array.isArray(parsed.reviews) || !Array.isArray(parsed.locations)) {
+      return { reviews: [], locations: [], syncedAt: null };
+    }
+    return parsed;
   } catch {
     return { reviews: [], locations: [], syncedAt: null };
   }

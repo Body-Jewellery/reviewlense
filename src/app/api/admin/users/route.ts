@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { ADMIN_EMAIL, ADMIN_EMAILS, addUser, appUser, listUsers, removeUser } from "@/lib/app-auth";
+import { ADMIN_EMAIL, ADMIN_EMAILS, addUser, appUser, listUsers, removeUser, setPassword } from "@/lib/app-auth";
 
 export async function GET() {
   const user = await appUser();
-  if (!user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+  // The account roster is the target list for a brute-force attempt; members do not need it.
+  if (user?.role !== "admin") return NextResponse.json({ error: "Admin access required." }, { status: 403 });
   return NextResponse.json({ admin: ADMIN_EMAIL, admins: ADMIN_EMAILS, users: listUsers() });
 }
 
@@ -16,6 +17,10 @@ export async function POST(request: Request) {
   try {
     if (body.action === "remove") {
       removeUser(email);
+      return NextResponse.json({ users: listUsers() });
+    }
+    if (body.action === "reset") {
+      setPassword(email, body.password || "");
       return NextResponse.json({ users: listUsers() });
     }
     addUser(email, body.password || "");

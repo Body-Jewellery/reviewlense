@@ -40,6 +40,13 @@ export function readLedger(now = new Date()): UsageLedger {
   } catch {
     return emptyLedger(now);
   }
+  // A file holding null, or one truncated to a partial object, parses fine and
+  // then poisons the counters (undefined + n = NaN, and NaN >= budget is false
+  // forever - the budget gate would never fire again).
+  if (!ledger || typeof ledger !== "object" || typeof ledger.month !== "string" || typeof ledger.reviewsFetched !== "number" || Number.isNaN(ledger.reviewsFetched)) {
+    return emptyLedger(now);
+  }
+  if (typeof ledger.runs !== "number" || Number.isNaN(ledger.runs)) ledger.runs = 0;
   if (ledger.month !== monthKey(now)) {
     // New month: zero the spend counters but keep the timestamps, or the next
     // run would refetch the whole history from a null start date.
@@ -85,7 +92,9 @@ export function checkGate(options: { force?: boolean; now?: Date } = {}): Gate {
 
   // force covers the deliberate backfill and a manual "sync now" click.
   if (!options.force && ledger.lastRunAt) {
-    const minHours = Number(process.env.SYNC_MIN_INTERVAL_HOURS ?? 168);
+    // Number(x) || default, not ??: a blanked variable in the Railway UI gives
+    // Number("") === 0, which would silently disable the gate.
+    const minHours = Number(process.env.SYNC_MIN_INTERVAL_HOURS) || 168;
     const elapsedHours = (now.getTime() - Date.parse(ledger.lastRunAt)) / 3600000;
     if (Number.isFinite(elapsedHours) && elapsedHours < minHours) {
       const wait = Math.ceil(minHours - elapsedHours);
