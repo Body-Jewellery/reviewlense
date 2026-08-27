@@ -91,19 +91,44 @@ export function writeUsers(users: StoredUser[]) {
   writeJson(usersFile(), users);
 }
 
-/** Seeds any admin address that has no account yet. */
+/**
+ * Reconciles admin accounts with ADMIN_EMAILS / ADMIN_PASSWORD.
+ *
+ * ADMIN_PASSWORD is authoritative: rotating it in the environment must actually
+ * rotate the password. Seeding alone would leave a compromised hash in place on
+ * a persistent volume, so a stored admin hash that no longer matches is replaced.
+ * There is no in-app password change, so the environment cannot clobber one.
+ */
 export function ensureAdmin() {
   const users = readUsers();
-  const missing = ADMIN_EMAILS.filter((email) => !users.some((user) => user.email.toLowerCase() === email));
-  if (!missing.length) return;
-
   const password = process.env.ADMIN_PASSWORD;
-  if (!password) {
-    if (process.env.NODE_ENV === "production") throw new Error("ADMIN_PASSWORD must be set to seed the admin account.");
-    console.warn("ADMIN_PASSWORD unset - seeding admin accounts with a development-only password.");
+  let changed = false;
+
+  for (const email of ADMIN_EMAILS) {
+    const stored = users.find((user) => user.email.toLowerCase() === email);
+
+    if (!stored) {
+      if (!password) {
+        if (process.env.NODE_ENV === "production") throw new Error("ADMIN_PASSWORD must be set to seed the admin account.");
+        console.warn("ADMIN_PASSWORD unset - seeding admin accounts with a development-only password.");
+      }
+      users.push({ email, hash: hashPassword(password || "dev-only-password"), role: "admin" });
+      changed = true;
+      continue;
+    }
+
+    if (password && !verifyPassword(password, stored.hash)) {
+      stored.hash = hashPassword(password);
+      changed = true;
+    }
+    // An address promoted into ADMIN_EMAILS later still carries role "member".
+    if (stored.role !== "admin") {
+      stored.role = "admin";
+      changed = true;
+    }
   }
-  for (const email of missing) users.push({ email, hash: hashPassword(password || "dev-only-password"), role: "admin" });
-  writeUsers(users);
+
+  if (changed) writeUsers(users);
 }
 
 export function findUser(email: string) {

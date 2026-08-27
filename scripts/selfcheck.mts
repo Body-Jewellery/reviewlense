@@ -113,4 +113,37 @@ const renamed = mapItems("Trafford", "https://maps.google.com/?cid=2", [
 assert.equal(renamed.reviews[0].author, "Grace Hopper");
 assert.equal(renamed.reviews[0].studio, "Trafford", "falls back to the configured branch when the actor omits a title");
 
+// --- admin accounts ----------------------------------------------------------
+// ADMIN_PASSWORD must be authoritative. Seeding alone would leave a compromised
+// hash in place on a persistent volume after the env var was rotated.
+{
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-admin-"));
+  process.env.DATA_DIR = dir;
+  process.env.ADMIN_EMAILS = "hemant@wbj.team,admin@tishlyon.com";
+  process.env.ADMIN_PASSWORD = "first-password";
+
+  const { authenticate, ensureAdmin, listUsers, addUser } = await import("../src/lib/app-auth");
+
+  ensureAdmin();
+  assert.deepEqual(listUsers().map((user) => user.email).sort(), ["admin@tishlyon.com", "hemant@wbj.team"]);
+  assert.equal(listUsers().every((user) => user.role === "admin"), true, "every ADMIN_EMAILS entry gets the admin role");
+  assert.equal(authenticate("hemant@wbj.team", "first-password")?.role, "admin");
+  assert.equal(authenticate("admin@tishlyon.com", "first-password")?.role, "admin");
+
+  addUser("staff@tishlyon.com", "staff-password");
+
+  process.env.ADMIN_PASSWORD = "rotated-password";
+  ensureAdmin();
+  assert.equal(authenticate("hemant@wbj.team", "first-password"), null, "rotating ADMIN_PASSWORD must invalidate the old one");
+  assert.equal(authenticate("hemant@wbj.team", "rotated-password")?.role, "admin");
+  assert.equal(authenticate("staff@tishlyon.com", "staff-password")?.email, "staff@tishlyon.com", "member passwords are untouched");
+  assert.equal(authenticate("staff@tishlyon.com", "rotated-password"), null, "members must not inherit the admin password");
+
+  JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8"));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 console.log("selfcheck OK");
