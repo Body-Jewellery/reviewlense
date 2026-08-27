@@ -127,7 +127,11 @@ const mapped = mapItems(branches, [
 ]);
 
 assert.equal(mapped.fetched, 4, "fetched counts every billed row, including ones we drop");
-assert.equal(mapped.reviews.length, 2, "blank bodies and unconfigured places are dropped");
+assert.equal(mapped.reviews.length, 3, "rating-only reviews are kept; only unconfigured places are dropped");
+const ratingOnly = mapped.reviews.find((entry) => entry.id === "a2");
+assert.equal(ratingOnly?.text, "", "no words, but the row survives");
+assert.equal(ratingOnly?.sentiment, "Positive", "sentiment comes from the 4-star rating");
+assert.deepEqual(ratingOnly?.topics, [], "no text means no topics");
 assert.equal(mapped.reviews.find((entry) => entry.id === "a1")?.studio, "Oxford Street", "attribution follows placeId");
 assert.equal(mapped.reviews.find((entry) => entry.id === "b1")?.studio, "Liverpool");
 assert.equal(mapped.reviews.find((entry) => entry.id === "b1")?.author, "Grace Hopper", "reviewerName is honoured when name is absent");

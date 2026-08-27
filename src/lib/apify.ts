@@ -59,10 +59,13 @@ export function mapItems(branches: Array<[string, string]>, items: ApifyItem[]):
     stats.set(branch, entry);
 
     const text = (item.text || "").trim();
-    if (!text) continue;
     const author = item.reviewerName || item.name || "Google reviewer";
     // Actor versions have shipped the star value under either field.
     const rating = item.stars || item.rating || 0;
+    // Rating-only reviews (stars, no words) are the majority on Google. They were
+    // previously discarded here, which made every dashboard count disagree with
+    // the listing totals - and they had already been paid for.
+    if (!text && !rating) continue;
     reviews.push({
       id: item.reviewId || item.reviewUrl || `${placeId}-${item.publishedAtDate}-${author}`,
       studio,
