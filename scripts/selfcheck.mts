@@ -9,7 +9,7 @@ import { canReplace, mergeReviews, sourceRank } from "../src/lib/store";
 import type { StoredReview } from "../src/lib/store";
 import { branchName, branchPlaceIds, duplicatePlaceId, formatDate, initialsFor, toneFor } from "../src/lib/branches";
 import { mapItems } from "../src/lib/apify";
-import { sentimentFor } from "../src/lib/review-classify";
+import { matchesCustomTopic, sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-classify";
 import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
 
 const OXFORD = "ChIJk12yPTwbdkgRg8YQ9H7woZI";

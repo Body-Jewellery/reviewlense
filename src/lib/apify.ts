@@ -12,6 +12,7 @@ type ApifyItem = {
   reviewerName?: string;
   text?: string;
   stars?: number;
+  rating?: number;
   publishedAtDate?: string;
   title?: string;
   placeId?: string;
@@ -60,7 +61,8 @@ export function mapItems(branches: Array<[string, string]>, items: ApifyItem[]):
     const text = (item.text || "").trim();
     if (!text) continue;
     const author = item.reviewerName || item.name || "Google reviewer";
-    const rating = item.stars || 0;
+    // Actor versions have shipped the star value under either field.
+    const rating = item.stars || item.rating || 0;
     reviews.push({
       id: item.reviewId || item.reviewUrl || `${placeId}-${item.publishedAtDate}-${author}`,
       studio,

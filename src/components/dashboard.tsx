@@ -4,8 +4,17 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type { AppUser } from "@/lib/app-auth";
 import type { StoredLocation, StoredReview } from "@/lib/store";
+import { matchesCustomTopic } from "@/lib/review-classify";
 
-const INSIGHTS_WINDOW_MS = 60 * 86400000;
+/** 0 means all time. 7/30/90 mirror Google Analytics presets; 60 kept for continuity. */
+const WINDOW_OPTIONS: Array<{ days: number; label: string; short: string }> = [
+  { days: 7, label: "last 7 days", short: "7d" },
+  { days: 30, label: "last 30 days", short: "30d" },
+  { days: 60, label: "last 60 days", short: "60d" },
+  { days: 90, label: "last 90 days", short: "90d" },
+  { days: 365, label: "last 12 months", short: "1y" },
+  { days: 0, label: "all time", short: "All" },
+];
 /** Snapshot the clock hourly so re-renders get a stable value but a long-lived
  *  server process cannot freeze the window at deploy time. */
 const CLOCK_GRANULARITY_MS = 3600000;
@@ -61,6 +70,9 @@ const tishLyonLocations: Studio[] = [
 ];
 
 function Stars({ rating }: { rating: number }) {
+  // Rating 0 means the source omitted the value. Five hollow stars read as five
+  // filled ones in dark mode, so say "No rating" instead of implying a score.
+  if (!rating) return <span className="stars no-rating">No rating</span>;
   return <span className="stars" aria-label={`${rating} out of 5 stars`}>{"★".repeat(rating)}<span className="muted-stars">{"★".repeat(5 - rating)}</span></span>;
 }
 
@@ -91,6 +103,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [invitePassword, setInvitePassword] = useState("");
   const [locationsOpen, setLocationsOpen] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
+  const [windowDays, setWindowDays] = useState(60);
+  const [activeTopic, setActiveTopic] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -100,6 +115,8 @@ export default function Dashboard({ user }: { user: AppUser }) {
       if (savedTheme) setTheme(savedTheme);
       if (savedTopics) setTopics(JSON.parse(savedTopics));
       if (savedRewards) setRewardShortlist(JSON.parse(savedRewards));
+      const savedWindow = Number(window.localStorage.getItem("reviewlens-window"));
+      if (WINDOW_OPTIONS.some((option) => option.days === savedWindow)) setWindowDays(savedWindow);
       setHydrated(true);
       const googleStatus = new URLSearchParams(window.location.search).get("google");
       if (googleStatus && googleStatus !== "connected") {
@@ -119,7 +136,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
         }
         if (data.syncedAt) setLastSynced(data.syncedAt);
         if (data.source) setDataSource(data.source);
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => setLoading(false));
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
@@ -131,24 +148,46 @@ export default function Dashboard({ user }: { user: AppUser }) {
   }, [hydrated, theme]);
 
   useEffect(() => {
+    if (!showConnect && !showAdmin && !showSettings) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setShowConnect(false); setShowAdmin(false); setShowSettings(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showConnect, showAdmin, showSettings]);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 3200);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  // Built-in topics are precomputed into review.topics; user-added ones fall back
+  // to a whole-word text match so their bars and filters are not permanently zero.
+  const topicMatches = (review: Review, topic: string) => review.topics.includes(topic) || matchesCustomTopic(review.text, topic);
+
   const visibleReviews = useMemo(() => reviewList.filter((review) => {
     const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
     const filterMatch = activeFilter === "All reviews" || (activeFilter === "Priority" ? review.rating === 5 && extractArtistMentions(review.text).length > 0 : review.sentiment === activeFilter);
-    return studioMatch && filterMatch;
-  }), [activeFilter, activeStudio, reviewList]);
+    const topicMatch = !activeTopic || topicMatches(review, activeTopic);
+    return studioMatch && filterMatch && topicMatch;
+  }), [activeFilter, activeStudio, activeTopic, reviewList]);
 
   const liveMode = connected || Boolean(lastSynced);
-  const dataReviews = liveMode ? reviewList : previewReviews;
+  // While the first /api/data is in flight, show nothing rather than flashing
+  // sample reviews and a "Preview mode" banner at an owner with real data.
+  const dataReviews = useMemo(() => (loading ? [] : liveMode ? reviewList : previewReviews), [loading, liveMode, reviewList]);
   const scopedReviews = useMemo(() => dataReviews.filter((review) => activeStudio === "All studios" || review.studio === activeStudio), [dataReviews, activeStudio]);
   // The clock is external mutable state, so it is read through a store rather than
   // during render. Server snapshot is 0, which shows every review until hydration.
   const nowHour = useSyncExternalStore(subscribeToClock, clientClockHour, serverClockHour);
-  const insightsCutoff = nowHour ? nowHour * CLOCK_GRANULARITY_MS - INSIGHTS_WINDOW_MS : 0;
+  const insightsCutoff = nowHour && windowDays ? nowHour * CLOCK_GRANULARITY_MS - windowDays * 86400000 : 0;
+  const windowLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label || "all time";
+  function pickWindow(days: number) {
+    setWindowDays(days);
+    try { window.localStorage.setItem("reviewlens-window", String(days)); } catch {}
+  }
   const recentReviews = useMemo(() => scopedReviews.filter((review) => {
     if (!review.dateISO || !insightsCutoff) return true;
     const time = Date.parse(review.dateISO);
@@ -163,7 +202,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const posPct = sentimentTotal ? Math.round((sentimentCounts.Positive / sentimentTotal) * 100) : 0;
   const neuPct = sentimentTotal ? Math.round((sentimentCounts.Neutral / sentimentTotal) * 100) : 0;
   const donutGradient = `conic-gradient(var(--sage) 0 ${posPct}%, #e6ba73 ${posPct}% ${posPct + neuPct}%, #e7c2ba ${posPct + neuPct}% 100%)`;
-  const topicCounts = useMemo(() => topics.map((topic) => ({ topic, count: recentReviews.filter((review) => review.topics.includes(topic)).length })), [recentReviews, topics]);
+  const topicCounts = useMemo(() => topics.map((topic) => ({ topic, count: recentReviews.filter((review) => topicMatches(review, topic)).length })), [recentReviews, topics]);  
   const maxTopic = Math.max(1, ...topicCounts.map((item) => item.count));
   const artistMentionReviews = dataReviews.filter((review) => {
     const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
@@ -322,7 +361,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
       <main className="main-content">
         <header className="topbar"><div><p className="eyebrow">TISH LYON · REVIEW INTELLIGENCE</p><h1>Good morning, {greeting.charAt(0).toUpperCase() + greeting.slice(1)} <span>✦</span></h1></div><div className="top-actions"><button className="secondary-button" onClick={exportCsv}>↓ Export CSV</button></div></header>
 
-        {showNotice && !liveMode && <section className="notice"><span className="notice-icon">i</span><div><b>Preview mode: sample reviews are shown</b><p>Connect the Google account that manages Tish Lyon to load all five branch locations and their reviews.</p></div><button className="notice-action" onClick={() => setShowConnect(true)}>Connect Google <span>→</span></button><button className="close-notice" onClick={() => setShowNotice(false)}>×</button></section>}
+        {showNotice && !liveMode && !loading && <section className="notice"><span className="notice-icon">i</span><div><b>Preview mode: sample reviews are shown</b><p>Connect the Google account that manages Tish Lyon to load all five branch locations and their reviews.</p></div><button className="notice-action" onClick={() => setShowConnect(true)}>Connect Google <span>→</span></button><button className="close-notice" onClick={() => setShowNotice(false)}>×</button></section>}
 
         {liveMode && dataSource === "demo" && <section className="notice demo-banner"><span className="notice-icon">i</span><div><b>Demo data shown</b><p>These are sample reviews. Connect Google or configure Place IDs to load live Tish Lyon reviews.</p></div><button className="close-notice" onClick={() => setDataSource("")}>×</button></section>}
         {liveMode && dataSource === "places" && <section className="notice demo-banner"><span className="notice-icon">i</span><div><b>Live reviews via Google Places</b><p>Pulled from the Places API for the configured branch locations. Connect Google Business Profile for full management.</p></div><button className="close-notice" onClick={() => setDataSource("")}>×</button></section>}
@@ -331,9 +370,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
 
         <section className="metrics"><div className="metric-card"><span className="metric-label">Reviews monitored</span><strong>{dataReviews.length}</strong><small className="neutral-stat">{liveMode ? (reviewList.length ? "From synced public reviews" : "No reviews returned") : "Preview data"}</small><div className="sparkline coral-line" /></div><div className="metric-card"><span className="metric-label">5-star mentions</span><strong>{dataReviews.filter((review) => review.rating === 5 && extractArtistMention(review.text)).length}</strong><small className="neutral-stat">{liveMode ? "Extracted from reviews" : "Preview data"}</small><div className="sparkline gold-line" /></div><div className="metric-card"><span className="metric-label">Avg. rating</span><strong>{dataReviews.length ? (dataReviews.reduce((sum, review) => sum + review.rating, 0) / dataReviews.length).toFixed(1) : "—"} <small>{dataReviews.length ? "/ 5" : ""}</small></strong><small className="neutral-stat">{liveMode ? "Across synced reviews" : "Preview data"}</small><div className="sparkline green-line" /></div><div className="metric-card"><span className="metric-label">Positive sentiment</span><strong>{dataReviews.length ? `${Math.round(dataReviews.filter((review) => review.sentiment === "Positive").length / dataReviews.length * 100)}%` : "—"}</strong><small className="neutral-stat">{liveMode ? "Across synced reviews" : "Preview data"}</small><div className="sparkline blue-line" /></div></section>
 
-        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{liveMode ? "Priority reviews" : "Review preview"}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "Sample data shown until public sync"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setToast("Showing all available reviews."); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{dataReviews.filter((review) => review.rating === 5 && extractArtistMentions(review.text).length > 0).length}</span>}</button>)}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = extractArtistMentions(review.text); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div><p className="review-text">{review.text}</p><div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{liveMode ? "No reviews returned for these locations." : "No reviews match this filter."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (reviewPage - 1) * reviewsPerPage + 1 : 0}–{Math.min(reviewPage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={reviewPage === 1} onClick={() => setReviewPage((page) => Math.max(1, page - 1))}>←</button><b>Page {reviewPage} of {totalReviewPages}</b><button disabled={reviewPage === totalReviewPages} onClick={() => setReviewPage((page) => Math.min(totalReviewPages, page + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>Reward shortlist · one event per customer review</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => extractArtistMentions(review.text).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No 5-star artist mentions yet.</div>}</div></section>
+        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{!liveMode ? "Review preview" : activeFilter === "Priority" ? "Priority reviews" : activeFilter === "All reviews" ? "All reviews" : `${activeFilter} reviews`}{activeTopic && <span className="heading-topic"> · {activeTopic}</span>}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "Sample data shown until public sync"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setActiveTopic(""); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{dataReviews.filter((review) => review.rating === 5 && extractArtistMentions(review.text).length > 0).length}</span>}</button>)}{activeTopic && <button className="filter active topic-filter" onClick={() => { setActiveTopic(""); setReviewPage(1); }}>{activeTopic} ×</button>}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = extractArtistMentions(review.text); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div><p className="review-text">{review.text}</p><div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{loading ? "Loading reviews…" : liveMode ? "No reviews match this view." : "No reviews match this filter."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (reviewPage - 1) * reviewsPerPage + 1 : 0}–{Math.min(reviewPage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={reviewPage === 1} onClick={() => setReviewPage((page) => Math.max(1, page - 1))}>←</button><b>Page {reviewPage} of {totalReviewPages}</b><button disabled={reviewPage === totalReviewPages} onClick={() => setReviewPage((page) => Math.min(totalReviewPages, page + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>Reward shortlist · one event per customer review</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => extractArtistMentions(review.text).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No 5-star artist mentions yet.</div>}</div></section>
 
-          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>Across all locations · last 60 days</p></div></div><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend"><span><i className="legend-dot positive" />Positive <b>{sentimentCounts.Positive}</b></span><span><i className="legend-dot neutral" />Neutral <b>{sentimentCounts.Neutral}</b></span><span><i className="legend-dot negative" />Negative <b>{sentimentCounts.Negative}</b></span></div></div><div className="topic-heading"><h3>What guests talk about</h3><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{topicCounts.map((item) => <div key={item.topic}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></div>)}</div></aside></section>
+          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>{activeStudio === "All studios" ? "Across all locations" : activeStudio} · {windowLabel}</p></div></div><div className="window-picker" role="group" aria-label="Insights time window">{WINDOW_OPTIONS.map((option) => <button key={option.days} className={windowDays === option.days ? "window-option active" : "window-option"} onClick={() => pickWindow(option.days)}>{option.short}</button>)}</div><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend">{(["Positive", "Neutral", "Negative"] as const).map((sentiment) => <button key={sentiment} className={`legend-item ${activeFilter === sentiment ? "active" : ""}`} onClick={() => { changeFilter(activeFilter === sentiment ? "All reviews" : sentiment); }} aria-label={`Show ${sentiment.toLowerCase()} reviews`}><i className={`legend-dot ${sentiment.toLowerCase()}`} />{sentiment} <b>{sentimentCounts[sentiment]}</b></button>)}</div></div><div className="topic-heading"><h3>What guests talk about</h3><span>{recentReviews.length} reviews</span><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{topicCounts.map((item) => <button key={item.topic} className={`topic-bar ${activeTopic === item.topic ? "active" : ""}`} onClick={() => { setActiveTopic(activeTopic === item.topic ? "" : item.topic); setReviewPage(1); }} aria-label={`Filter reviews about ${item.topic}`}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></button>)}</div></aside></section>
         <footer>Last synced <b>{syncing ? "Syncing now..." : lastSynced ? new Date(lastSynced).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "Never"}</b><span>·</span><button onClick={syncReviews}>{syncing ? "Please wait" : "Sync now"}</button></footer>
         {toast && <div className="toast" role="status">{toast}</div>}
       </main>
