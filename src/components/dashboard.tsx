@@ -198,6 +198,21 @@ function ReviewText({ text }: { text: string }) {
   );
 }
 
+/**
+ * Quotes, escapes and downloads a CSV. Cells beginning = + - @ are prefixed:
+ * review text and artist names come from the public, and Excel would otherwise
+ * execute them as formulas.
+ */
+function downloadCsv(filename: string, rows: string[][]) {
+  const safe = (cell: string) => (/^[=+\-@]/.test(cell) ? `'${cell}` : cell);
+  const csv = rows.map((row) => row.map((cell) => `"${safe(cell).replaceAll('"', '""')}"`).join(",")).join("\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
 function Stars({ rating }: { rating: number }) {
   // Rating 0 means the source omitted the value. Five hollow stars read as five
   // filled ones in dark mode, so say "No rating" instead of implying a score.
@@ -431,9 +446,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
 
   function exportCsv() {
     if (!reviewList.length) return setToast("Nothing to export yet — sync reviews first.");
-    // One flat table, one row per review. The old export prepended near-empty
-    // "location" rows and appended a duplicate "artist_mention" block, which
-    // made the sheet unusable as data.
+    // One flat table, one row per review.
     const rows = [
       ["location", "customer", "date", "rating", "sentiment", "topics", "artist_mentions", "reward_candidate", "review_text", "review_link", "google_maps_url"],
       ...reviewList.map((review) => {
@@ -441,8 +454,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
         return [
           review.studio,
           review.author,
-          // ISO date: the display string ("24 Aug 2026") gets parsed and then
-          // clipped to ###### by Excel; yyyy-mm-dd is unambiguous and sortable.
+          // ISO date: the display string gets parsed and clipped to ###### by Excel.
           review.dateISO ? review.dateISO.slice(0, 10) : "",
           review.rating ? String(review.rating) : "",
           review.sentiment,
@@ -455,15 +467,21 @@ export default function Dashboard({ user }: { user: AppUser }) {
         ];
       }),
     ];
-    // Prefix cells Excel would execute: review text is written by the public.
-    const safe = (cell: string) => (/^[=+\-@]/.test(cell) ? `'${cell}` : cell);
-    const csv = rows.map((row) => row.map((cell) => `"${safe(cell).replaceAll('"', '""')}"`).join(",")).join("\n");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    link.download = `reviewlens-export-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(link.href);
+    downloadCsv(`reviewlens-reviews-${new Date().toISOString().slice(0, 10)}.csv`, rows);
     setToast("CSV export downloaded.");
+  }
+
+  /** Just the artist ranking: its timeframe, the artist, and the mention count. */
+  function exportArtistCsv() {
+    if (!artistRanking.rows.length) return setToast("No artist mentions in this period to export.");
+    // The timeframe is repeated per row so the file stays self-describing once
+    // it has been sorted or filtered in a spreadsheet.
+    const rows = [
+      ["timeframe", "artist_name", "mentions"],
+      ...artistRanking.rows.map((row) => [rankWindowLabel, row.artist, String(row.count)]),
+    ];
+    downloadCsv(`reviewlens-artist-mentions-${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    setToast(`Exported ${artistRanking.rows.length} artist${artistRanking.rows.length === 1 ? "" : "s"}.`);
   }
 
   function toggleReward(key: string, artist: string, author: string) {
@@ -589,7 +607,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
 
         <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{!liveMode ? "Review preview" : activeFilter === "Priority" ? "Priority reviews" : activeFilter === "All reviews" ? "All reviews" : `${activeFilter} reviews`}{activeTopic && <span className="heading-topic"> · {activeTopic}</span>}{activeArtist && <span className="heading-topic"> · {activeArtist}</span>}{activeRating > 0 && <span className="heading-topic"> · {activeRating}★</span>}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "Sample data shown until public sync"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setActiveTopic(""); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{priorityCount}</span>}</button>)}{activeTopic && <button className="filter active topic-filter" onClick={() => { setActiveTopic(""); setReviewPage(1); }}>{activeTopic} ×</button>}{activeArtist && <button className="filter active topic-filter" onClick={() => { setActiveArtist(""); setReviewPage(1); }}>{activeArtist} ×</button>}{activeRating > 0 && <button className="filter active topic-filter" onClick={() => { setActiveRating(0); setReviewPage(1); }}>{activeRating}★ ×</button>}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = extractArtistMentions(review.text); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div>{review.text ? <ReviewText text={review.text} /> : <p className="review-text no-text">Rating only — no written review.</p>}<div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{loading ? "Loading reviews…" : liveMode ? "No reviews match this view." : "No reviews match this filter."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (reviewPage - 1) * reviewsPerPage + 1 : 0}–{Math.min(reviewPage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={reviewPage === 1} onClick={() => setReviewPage((page) => Math.max(1, page - 1))}>←</button><b>Page {reviewPage} of {totalReviewPages}</b><button disabled={reviewPage === totalReviewPages} onClick={() => setReviewPage((page) => Math.min(totalReviewPages, page + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>{artistMentionReviews.length} mention{artistMentionReviews.length === 1 ? "" : "s"} · {artistWindowLabel}</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><WindowPicker compact label="Artist mentions time window" state={artistWindow} onChange={pickArtist} /><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => extractArtistMentions(review.text).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio} <i>·</i> {review.date}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No 5-star artist mentions yet.</div>}</div></section>
 
-          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>{activeStudio === "All studios" ? "Across all locations" : activeStudio} · {windowLabel}</p></div></div><WindowPicker label="Insights time window" state={pulseWindow} onChange={pickPulse} /><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend">{(["Positive", "Neutral", "Negative"] as const).map((sentiment) => <button key={sentiment} className={`legend-item ${activeFilter === sentiment ? "active" : ""}`} onClick={() => { changeFilter(activeFilter === sentiment ? "All reviews" : sentiment); }} aria-label={`Show ${sentiment.toLowerCase()} reviews`}><i className={`legend-dot ${sentiment.toLowerCase()}`} />{sentiment} <b>{sentimentCounts[sentiment]}</b></button>)}</div></div><div className="topic-heading"><h3>What guests talk about</h3><span>{recentReviews.length} reviews</span><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{topicCounts.map((item) => <div className="topic-row" key={item.topic}><button className={`topic-bar ${activeTopic === item.topic ? "active" : ""}`} onClick={() => { setActiveTopic(activeTopic === item.topic ? "" : item.topic); setReviewPage(1); }} aria-label={`Filter reviews about ${item.topic}`}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></button><button className="topic-delete" onClick={() => removeTopic(item.topic)} aria-label={`Remove the ${item.topic} topic`} title={`Remove ${item.topic}`}>×</button></div>)}</div><div className="topic-heading rank-heading"><h3>Most mentioned artists</h3><span>{artistRanking.mentions} mention{artistRanking.mentions === 1 ? "" : "s"} · {artistRanking.artists} artist{artistRanking.artists === 1 ? "" : "s"}</span></div><p className="panel-window">{rankWindowLabel}</p><WindowPicker compact label="Artist ranking time window" state={rankWindow} onChange={pickRank} /><div className="topic-bars rank-bars">{artistRanking.rows.length ? artistRanking.rows.map((row) => <button key={row.artist} className={`topic-bar ${activeArtist === row.artist ? "active" : ""}`} onClick={() => { setActiveArtist(activeArtist === row.artist ? "" : row.artist); setReviewPage(1); }} aria-label={`Filter reviews mentioning ${row.artist}`}><span>{row.artist}</span><b>{row.count}</b><i><em style={{ width: `${(row.count / maxArtistCount) * 100}%` }} /></i></button>) : <div className="empty-state">No artist mentions in this period.</div>}</div></aside></section>
+          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>{activeStudio === "All studios" ? "Across all locations" : activeStudio} · {windowLabel}</p></div></div><WindowPicker label="Insights time window" state={pulseWindow} onChange={pickPulse} /><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend">{(["Positive", "Neutral", "Negative"] as const).map((sentiment) => <button key={sentiment} className={`legend-item ${activeFilter === sentiment ? "active" : ""}`} onClick={() => { changeFilter(activeFilter === sentiment ? "All reviews" : sentiment); }} aria-label={`Show ${sentiment.toLowerCase()} reviews`}><i className={`legend-dot ${sentiment.toLowerCase()}`} />{sentiment} <b>{sentimentCounts[sentiment]}</b></button>)}</div></div><div className="topic-heading"><h3>What guests talk about</h3><span>{recentReviews.length} reviews</span><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{topicCounts.map((item) => <div className="topic-row" key={item.topic}><button className={`topic-bar ${activeTopic === item.topic ? "active" : ""}`} onClick={() => { setActiveTopic(activeTopic === item.topic ? "" : item.topic); setReviewPage(1); }} aria-label={`Filter reviews about ${item.topic}`}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></button><button className="topic-delete" onClick={() => removeTopic(item.topic)} aria-label={`Remove the ${item.topic} topic`} title={`Remove ${item.topic}`}>×</button></div>)}</div><div className="topic-heading rank-heading"><h3>Most mentioned artists</h3><span>{artistRanking.mentions} mention{artistRanking.mentions === 1 ? "" : "s"} · {artistRanking.artists} artist{artistRanking.artists === 1 ? "" : "s"}</span><button className="topic-add" onClick={exportArtistCsv} title="Export this ranking as CSV">↓ CSV</button></div><p className="panel-window">{rankWindowLabel}</p><WindowPicker compact label="Artist ranking time window" state={rankWindow} onChange={pickRank} /><div className="topic-bars rank-bars">{artistRanking.rows.length ? artistRanking.rows.map((row) => <button key={row.artist} className={`topic-bar ${activeArtist === row.artist ? "active" : ""}`} onClick={() => { setActiveArtist(activeArtist === row.artist ? "" : row.artist); setReviewPage(1); }} aria-label={`Filter reviews mentioning ${row.artist}`}><span>{row.artist}</span><b>{row.count}</b><i><em style={{ width: `${(row.count / maxArtistCount) * 100}%` }} /></i></button>) : <div className="empty-state">No artist mentions in this period.</div>}</div></aside></section>
         <footer>Last synced <b>{syncing ? "Syncing now..." : formatDateTime(lastSynced ?? undefined)}</b><span>·</span><button onClick={() => syncReviews()}>{syncing ? "Please wait" : "Sync now"}</button></footer>
         {toast && <div className="toast" role="status">{toast}</div>}
       </main>
