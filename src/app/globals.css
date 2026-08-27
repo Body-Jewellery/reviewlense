@@ -143,3 +143,19 @@ button { cursor: pointer; }
 .dark-mode .custom-range input { background: #18211e; border-color: #3a4a42; color: var(--ink); }
 /* The native calendar glyph is near-black and vanishes on the dark surface. */
 .dark-mode .custom-range input::-webkit-calendar-picker-indicator { filter: invert(1) opacity(.7); }
+
+/* Rating breakdown: five clickable rows in the space of one metric figure. */
+.rating-card { display: flex; flex-direction: column; }
+.rating-rows { display: grid; gap: 1px; margin-top: 2px; }
+.rating-row { display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 7px; width: 100%; background: transparent; border: 0; padding: 2px 4px; border-radius: 4px; cursor: pointer; transition: background .15s; }
+.rating-row:hover { background: #e9eee8; }
+.rating-row.active { background: #e9eee8; }
+.rating-row.active .rating-star, .rating-row.active b { color: var(--ink); font-weight: 700; }
+.rating-row:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
+.rating-star { color: #8a958e; font: 10px 'DM Mono', monospace; text-align: left; }
+.rating-row i { display: block; height: 4px; border-radius: 4px; background: #e6ebe5; overflow: hidden; }
+.rating-row em { display: block; height: 100%; border-radius: 4px; background: var(--gold); transition: width .3s ease; }
+.rating-row b { color: var(--ink); font: 10px 'DM Mono', monospace; font-variant-numeric: tabular-nums; min-width: 26px; text-align: right; }
+.dark-mode .rating-row:hover, .dark-mode .rating-row.active { background: #2f3e37; }
+.dark-mode .rating-row i { background: #34423b; }
+.dark-mode .rating-star { color: #a1ada5; }
