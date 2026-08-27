@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { AppUser } from "@/lib/app-auth";
 import type { StoredLocation, StoredReview } from "@/lib/store";
 import { matchesCustomTopic } from "@/lib/review-classify";
+import BrandMark from "@/components/brand-mark";
 
 /** 0 means all time. 7/30/90 mirror Google Analytics presets; 60 kept for continuity. */
 const WINDOW_OPTIONS: Array<{ days: number; label: string; short: string }> = [
@@ -340,7 +341,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
   return (
     <div className={`app-shell ${theme === "dark" ? "dark-mode" : ""}`}>
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">R</span><span>ReviewLens</span></div>
+        <div className="brand"><BrandMark /><span>ReviewLens</span></div>
         <div className="sidebar-label">Workspace</div>
         <nav>
           <button className="nav-item active" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}><span className="nav-icon">◉</span>Overview</button>

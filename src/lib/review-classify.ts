@@ -39,7 +39,11 @@ const NEGATORS = new Set([
   "can't", "cant", "cannot", "won't", "wont", "wouldn't", "wouldnt", "nothing",
 ]);
 
-const NEGATION_WINDOW = 3;
+/** "never made us feel rushed" puts four tokens between negator and target. */
+const NEGATION_WINDOW = 4;
+
+/** A clause boundary ends a negation's reach: "not cheap but lovely" keeps lovely. */
+const CLAUSE_BOUNDARIES = new Set(["but", "however", "though", "although", "yet"]);
 
 function tokenize(text: string) {
   return text.toLowerCase().match(/[a-z']+/g) || [];
@@ -57,7 +61,9 @@ export function sentimentSignals(text: string) {
     if (!isPositive && !isNegative) continue;
     let negated = false;
     for (let back = 1; back <= NEGATION_WINDOW && index - back >= 0; back++) {
-      if (NEGATORS.has(tokens[index - back])) { negated = true; break; }
+      const previous = tokens[index - back];
+      if (CLAUSE_BOUNDARIES.has(previous)) break;
+      if (NEGATORS.has(previous)) { negated = true; break; }
     }
     if (negated) continue;
     if (isPositive) positive++;

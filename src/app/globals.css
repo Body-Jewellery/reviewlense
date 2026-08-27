@@ -12,7 +12,7 @@ button { border: 0; cursor: pointer; }
 .app-shell { display: flex; min-height: 100vh; }
 .sidebar { width: 248px; padding: 28px 18px 20px; background: #eef1eb; border-right: 1px solid #e0e5de; display: flex; flex-direction: column; flex-shrink: 0; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -.3px; margin: 0 12px 52px; }
-.brand-mark { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 8px; background: var(--coral); color: white; font-family: Georgia, serif; font-size: 16px; }
+.brand-mark { display: block; color: var(--ink); flex-shrink: 0; }
 .sidebar-label { margin: 0 12px 12px; color: #87918b; font: 500 10px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: 1px; }
 .business-context { display: grid; gap: 3px; margin: 0 12px 17px; padding: 10px 11px; border: 1px solid #dbe3d9; border-radius: 6px; background: #f5f7f2; }.business-context b { font-size: 13px; }.business-context span { color: #88958d; font: 9px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .6px; }
 .nav-item, .studio-item { background: transparent; display: flex; align-items: center; width: 100%; text-align: left; color: #53615c; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 3px; }

@@ -94,6 +94,28 @@ assert.equal(sentimentFor("Lovely and professional but I waited ages.", 3), "Neu
 assert.equal(sentimentFor("Lovely and professional throughout.", 3), "Positive");
 assert.equal(sentimentFor("I had a piercing done here.", 3), "Neutral");
 
+// --- negation & unrated reviews ------------------------------------------------
+// A sentiment word inside a negation window is dropped, not counted.
+assert.deepEqual(sentimentSignals("wasn't painful at all"), { positive: 0, negative: 0 });
+assert.deepEqual(sentimentSignals("never made us feel rushed"), { positive: 0, negative: 0 });
+assert.deepEqual(sentimentSignals("it was in no way a bad experience"), { positive: 0, negative: 0 });
+assert.deepEqual(sentimentSignals("the studio was not clean"), { positive: 0, negative: 0 });
+assert.deepEqual(sentimentSignals("painful and rude"), { positive: 0, negative: 2 });
+
+// Unrated reviews (some sources omit the star field) classify on text alone.
+// These are real Tish Lyon reviews that arrived with rating 0.
+assert.equal(sentimentFor("Absolutely dreadful service. I explained what I wanted and was ignored.", 0), "Negative");
+assert.equal(sentimentFor("The worst", 0), "Negative");
+assert.equal(sentimentFor("Staff were condescending and patronizing, made me feel awful.", 0), "Negative");
+assert.equal(sentimentFor("Lovely welcoming team, painless and quick.", 0), "Positive");
+
+// Topics: word-boundary matching; "studio" must not trip "stud", "during" not "ring".
+assert.deepEqual(topicsFor("The studio was busy during my visit."), []);
+assert.deepEqual(topicsFor("Beautiful gold hoops and titanium studs."), ["Jewellery selection"]);
+assert.equal(matchesCustomTopic("The booking system was easy.", "booking system"), true);
+assert.equal(matchesCustomTopic("Rebooking was easy.", "booking"), false, "custom topics are whole-word");
+assert.equal(matchesCustomTopic("anything", ""), false);
+
 // --- apify mapping -----------------------------------------------------------
 // One run covers every branch, so attribution is by place id, not by call order.
 const branches: Array<[string, string]> = [["Oxford Street", OXFORD], ["Liverpool", LIVERPOOL]];

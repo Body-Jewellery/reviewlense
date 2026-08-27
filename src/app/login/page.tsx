@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useRouter } from "next/navigation";
+import BrandMark from "@/components/brand-mark";
 
 function LoginInner() {
   const router = useRouter();
@@ -37,7 +38,7 @@ function LoginInner() {
   return (
     <div className="login-shell">
       <div className="login-card">
-        <div className="brand"><span className="brand-mark">R</span><span>ReviewLens</span></div>
+        <div className="brand"><BrandMark /><span>ReviewLens</span></div>
         <h1>Review intelligence for Tish Lyon</h1>
         <p className="login-sub">Sign in with your invited workspace email and password.</p>
         {error && <div className="login-denied"><b>{error}</b></div>}
@@ -54,7 +55,7 @@ function LoginInner() {
 
 export default function Login() {
   return (
-    <Suspense fallback={<div className="login-shell"><div className="login-card"><div className="brand"><span className="brand-mark">R</span><span>ReviewLens</span></div></div></div>}>
+    <Suspense fallback={<div className="login-shell"><div className="login-card"><div className="brand"><BrandMark /><span>ReviewLens</span></div></div></div>}>
       <LoginInner />
     </Suspense>
   );
