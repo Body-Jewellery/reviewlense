@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { ADMIN_EMAIL, addUser, appUser, listUsers, removeUser } from "@/lib/app-auth";
+import { ADMIN_EMAIL, ADMIN_EMAILS, addUser, appUser, listUsers, removeUser } from "@/lib/app-auth";
 
 export async function GET() {
   const user = await appUser();
   if (!user) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
-  return NextResponse.json({ admin: ADMIN_EMAIL, users: listUsers() });
+  return NextResponse.json({ admin: ADMIN_EMAIL, admins: ADMIN_EMAILS, users: listUsers() });
 }
 
 export async function POST(request: Request) {

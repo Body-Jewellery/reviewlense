@@ -2,10 +2,21 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { cookies } from "next/headers";
+import { writeJson } from "./store";
 
 export const APP_COOKIE = "reviewlens_user";
-export const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || "hemant@wbj.team").toLowerCase();
-const DEFAULT_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "ReviewLens2026!wbj";
+
+/** Every address here gets the admin role. ADMIN_EMAIL stays supported as a single-value alias. */
+export const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || process.env.ADMIN_EMAIL || "hemant@wbj.team")
+  .split(",")
+  .map((email) => email.trim().toLowerCase())
+  .filter(Boolean);
+
+export const ADMIN_EMAIL = ADMIN_EMAILS[0];
+
+export function isAdminEmail(email: string) {
+  return ADMIN_EMAILS.includes(email.trim().toLowerCase());
+}
 
 export type AppUser = { email: string; role: "admin" | "member" };
 
@@ -34,6 +45,7 @@ export function verifyValue<T>(value: string | undefined): T | null {
   try {
     const [body, mac] = value.split(".");
     const expected = encode(crypto.createHmac("sha256", key()).update(body).digest());
+    if (mac.length !== expected.length) return null;
     if (!crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(expected))) return null;
     return JSON.parse(decode(body).toString("utf8")) as T;
   } catch {
@@ -45,7 +57,7 @@ export async function appUser(): Promise<AppUser | null> {
   const cookieStore = await cookies();
   const payload = verifyValue<{ email?: string }>(cookieStore.get(APP_COOKIE)?.value);
   if (!payload?.email) return null;
-  return { email: payload.email, role: payload.email.toLowerCase() === ADMIN_EMAIL ? "admin" : "member" };
+  return { email: payload.email, role: isAdminEmail(payload.email) ? "admin" : "member" };
 }
 
 const usersFile = () => path.join(process.env.DATA_DIR || ".data", "users.json");
@@ -76,16 +88,22 @@ export function readUsers(): StoredUser[] {
 }
 
 export function writeUsers(users: StoredUser[]) {
-  fs.mkdirSync(path.dirname(usersFile()), { recursive: true });
-  fs.writeFileSync(usersFile(), JSON.stringify(users, null, 2));
+  writeJson(usersFile(), users);
 }
 
+/** Seeds any admin address that has no account yet. */
 export function ensureAdmin() {
   const users = readUsers();
-  if (!users.some((user) => user.email.toLowerCase() === ADMIN_EMAIL)) {
-    users.push({ email: ADMIN_EMAIL, hash: hashPassword(DEFAULT_ADMIN_PASSWORD), role: "admin" });
-    writeUsers(users);
+  const missing = ADMIN_EMAILS.filter((email) => !users.some((user) => user.email.toLowerCase() === email));
+  if (!missing.length) return;
+
+  const password = process.env.ADMIN_PASSWORD;
+  if (!password) {
+    if (process.env.NODE_ENV === "production") throw new Error("ADMIN_PASSWORD must be set to seed the admin account.");
+    console.warn("ADMIN_PASSWORD unset - seeding admin accounts with a development-only password.");
   }
+  for (const email of missing) users.push({ email, hash: hashPassword(password || "dev-only-password"), role: "admin" });
+  writeUsers(users);
 }
 
 export function findUser(email: string) {
@@ -97,7 +115,7 @@ export function authenticate(email: string, password: string): AppUser | null {
   const user = findUser(email);
   if (!user) return null;
   if (!verifyPassword(password, user.hash)) return null;
-  return { email: user.email, role: user.role };
+  return { email: user.email, role: isAdminEmail(user.email) ? "admin" : "member" };
 }
 
 export function listUsers() {
@@ -110,13 +128,12 @@ export function addUser(email: string, password: string) {
   const users = readUsers();
   const normalized = email.trim().toLowerCase();
   if (users.some((user) => user.email.toLowerCase() === normalized)) throw new Error("That email already has access.");
-  const role = normalized === ADMIN_EMAIL ? "admin" : "member";
-  users.push({ email: normalized, hash: hashPassword(password), role });
+  users.push({ email: normalized, hash: hashPassword(password), role: isAdminEmail(normalized) ? "admin" : "member" });
   writeUsers(users);
 }
 
 export function removeUser(email: string) {
   const normalized = email.trim().toLowerCase();
-  if (normalized === ADMIN_EMAIL) throw new Error("Cannot remove the admin account.");
+  if (isAdminEmail(normalized)) throw new Error("Cannot remove an admin account.");
   writeUsers(readUsers().filter((user) => user.email.toLowerCase() !== normalized));
 }

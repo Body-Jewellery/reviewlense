@@ -1,93 +1,185 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { appUser } from "@/lib/app-auth";
 import { encryptSession, googleSession, SESSION_COOKIE } from "@/lib/google-auth";
-import { writeWorkspace } from "@/lib/store";
+import { canReplace, mergeReviews, readWorkspace, writeWorkspace } from "@/lib/store";
+import type { ReviewSource, StoredLocation, StoredReview } from "@/lib/store";
 import { sentimentFor, topicsFor } from "@/lib/review-classify";
+import { BUSINESS_NAME, branchName, formatDate, initialsFor, toneFor } from "@/lib/branches";
+import { fetchApifyReviews } from "@/lib/apify";
 import { fetchPlacesReviews } from "@/lib/places";
 import { demoData } from "@/lib/demo";
 
-function branchName(title: string) {
-  const lower = title.toLowerCase();
-  for (const branch of ["Oxford Street", "Liverpool", "Bluewater", "Trafford", "Edinburgh"]) {
-    if (lower.includes(branch.toLowerCase())) return branch;
-  }
-  return title;
+/** Guards the do/while below: a repeated nextPageToken would otherwise spin forever. */
+const MAX_REVIEW_PAGES = 200;
+const STAR_RATINGS: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
+
+function cronAuthorized(request: Request) {
+  const secret = process.env.CRON_SECRET;
+  const provided = request.headers.get("x-cron-secret");
+  if (!secret || !provided || secret.length !== provided.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(secret), Buffer.from(provided));
 }
 
-export async function POST() {
-  const session = await googleSession();
-  if (!session) {
-    const places = await fetchPlacesReviews();
-    if (places && places.reviews.length) {
-      const payload = { reviews: places.reviews, locations: places.locations, syncedAt: new Date().toISOString(), source: "places" };
-      writeWorkspace({ reviews: places.reviews, locations: places.locations, syncedAt: payload.syncedAt });
-      return NextResponse.json(payload);
-    }
-    const demo = demoData();
-    const payload = { reviews: demo.reviews, locations: demo.locations, syncedAt: new Date().toISOString(), source: "demo" };
-    writeWorkspace({ reviews: demo.reviews, locations: demo.locations, syncedAt: payload.syncedAt });
-    return NextResponse.json(payload);
-  }
+function mergeLocations(existing: StoredLocation[], incoming: StoredLocation[]) {
+  const byName = new Map(existing.map((location) => [location.name, location]));
+  for (const location of incoming) byName.set(location.name, location);
+  return [...byName.values()];
+}
 
-  let accessToken = session.accessToken;
-  if (session.expiresAt < Date.now() + 60_000 && session.refreshToken) {
-    const refreshResponse = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID || "", client_secret: process.env.GOOGLE_CLIENT_SECRET || "", refresh_token: session.refreshToken, grant_type: "refresh_token" }), cache: "no-store" });
-    if (refreshResponse.ok) {
-      const refreshed = await refreshResponse.json() as { access_token?: string; expires_in?: number };
-      if (refreshed.access_token) {
-        accessToken = refreshed.access_token;
-        (await cookies()).set(SESSION_COOKIE, encryptSession({ accessToken, refreshToken: session.refreshToken, expiresAt: Date.now() + (refreshed.expires_in || 3600) * 1000 }), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 60 * 60 * 24 * 30, path: "/" });
-      }
-    }
+/** Merges into stored data, refusing to let a weaker source overwrite a stronger one. */
+function persist(source: ReviewSource, reviews: StoredReview[], locations: StoredLocation[], errors: string[] = []) {
+  const stored = readWorkspace();
+  if (!canReplace(source, stored.source, stored.reviews.length)) {
+    return NextResponse.json(
+      { ...stored, skipped: `Kept existing ${stored.source} data - refusing to overwrite it with ${source}.` },
+      { status: 409 },
+    );
   }
+  const sameSource = stored.source === source;
+  const payload = {
+    reviews: mergeReviews(sameSource ? stored.reviews : [], reviews),
+    locations: mergeLocations(sameSource ? stored.locations : [], locations),
+    syncedAt: new Date().toISOString(),
+    source,
+    errors,
+  };
+  writeWorkspace(payload);
+  return NextResponse.json(payload);
+}
+
+async function accessTokenFor(session: { accessToken: string; refreshToken?: string; expiresAt: number }) {
+  if (session.expiresAt >= Date.now() + 60_000 || !session.refreshToken) return session.accessToken;
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID || "",
+      client_secret: process.env.GOOGLE_CLIENT_SECRET || "",
+      refresh_token: session.refreshToken,
+      grant_type: "refresh_token",
+    }),
+    cache: "no-store",
+  });
+  if (!response.ok) return session.accessToken;
+  const refreshed = await response.json() as { access_token?: string; expires_in?: number };
+  if (!refreshed.access_token) return session.accessToken;
+  (await cookies()).set(
+    SESSION_COOKIE,
+    encryptSession({ accessToken: refreshed.access_token, refreshToken: session.refreshToken, expiresAt: Date.now() + (refreshed.expires_in || 3600) * 1000 }),
+    { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 60 * 60 * 24 * 30, path: "/" },
+  );
+  return refreshed.access_token;
+}
+
+async function fetchBusinessProfile(accessToken: string) {
   const headers = { Authorization: `Bearer ${accessToken}` };
   const accountsResponse = await fetch("https://mybusinessaccountmanagement.googleapis.com/v1/accounts", { headers, cache: "no-store" });
-  if (!accountsResponse.ok) return NextResponse.json({ error: "Google could not return your Business Profile accounts. Check that Business Profile API access is enabled." }, { status: accountsResponse.status });
+  if (!accountsResponse.ok) throw new Error("Google could not return your Business Profile accounts. Check that Business Profile API access is enabled.");
   const accounts = await accountsResponse.json() as { accounts?: Array<{ name?: string }> };
-  const reviews = [];
-  const locations = [];
+
+  const reviews: StoredReview[] = [];
+  const locations: StoredLocation[] = [];
+  const errors: string[] = [];
+
   for (const account of accounts.accounts || []) {
     if (!account.name) continue;
     const locationsResponse = await fetch(`https://mybusinessbusinessinformation.googleapis.com/v1/${account.name}/locations?pageSize=100&readMask=name,title,metadata,storeCode`, { headers, cache: "no-store" });
-    if (!locationsResponse.ok) continue;
+    if (!locationsResponse.ok) {
+      errors.push(`${account.name}: could not list locations (${locationsResponse.status}).`);
+      continue;
+    }
     const locationData = await locationsResponse.json() as { locations?: Array<{ name?: string; title?: string; metadata?: { mapsUri?: string } }> };
+
     for (const location of locationData.locations || []) {
       if (!location.name) continue;
+      const studio = branchName(location.title || "Google Business Profile location");
+      const mapsUrl = location.metadata?.mapsUri || "";
       let pageToken = "";
+      let pages = 0;
       let totalReviewCount = 0;
       let averageRating = 0;
-      do {
-        const query = new URLSearchParams({ pageSize: "50", orderBy: "updateTime desc" });
-        if (pageToken) query.set("pageToken", pageToken);
-        const reviewsResponse = await fetch(`https://mybusiness.googleapis.com/v4/${location.name}/reviews?${query}`, { headers, cache: "no-store" });
-        if (!reviewsResponse.ok) return NextResponse.json({ error: `Google could not load reviews for ${location.title || location.name}.` }, { status: reviewsResponse.status });
-        const reviewData = await reviewsResponse.json() as { reviews?: Array<{ name?: string; starRating?: string; comment?: string; updateTime?: string; reviewer?: { displayName?: string } }>; averageRating?: number; totalReviewCount?: number; nextPageToken?: string };
-        totalReviewCount = reviewData.totalReviewCount || totalReviewCount;
-        averageRating = reviewData.averageRating || averageRating;
-        pageToken = reviewData.nextPageToken || "";
-        for (const review of reviewData.reviews || []) {
-        const text = review.comment || "";
-        const rating = ({ ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 } as Record<string, number>)[review.starRating || ""] || 0;
-          reviews.push({
-          id: review.name || `${location.name}-${review.updateTime}`,
-          studio: branchName(location.title || "Google Business Profile location"),
-          initials: (location.title || "GB").split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase(),
-          author: review.reviewer?.displayName || "Google reviewer",
-          date: review.updateTime ? new Date(review.updateTime).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "Recently",
-          dateISO: review.updateTime,
-          rating,
-          text,
-          sentiment: sentimentFor(text, rating),
-          topics: topicsFor(text),
-          googleMapsUrl: location.metadata?.mapsUri || "",
-          });
-        }
-      } while (pageToken);
-      locations.push({ name: branchName(location.title || "Tish Lyon location"), count: totalReviewCount, averageRating, tone: "coral", business: "Tish Lyon", url: location.metadata?.mapsUri || "" });
+      // One failing location must not discard every other location that succeeded.
+      try {
+        do {
+          const query = new URLSearchParams({ pageSize: "50", orderBy: "updateTime desc" });
+          if (pageToken) query.set("pageToken", pageToken);
+          const reviewsResponse = await fetch(`https://mybusiness.googleapis.com/v4/${location.name}/reviews?${query}`, { headers, cache: "no-store" });
+          if (!reviewsResponse.ok) throw new Error(`reviews request failed (${reviewsResponse.status})`);
+          const reviewData = await reviewsResponse.json() as {
+            reviews?: Array<{ name?: string; starRating?: string; comment?: string; updateTime?: string; reviewer?: { displayName?: string } }>;
+            averageRating?: number;
+            totalReviewCount?: number;
+            nextPageToken?: string;
+          };
+          totalReviewCount = reviewData.totalReviewCount || totalReviewCount;
+          averageRating = reviewData.averageRating || averageRating;
+          const nextToken = reviewData.nextPageToken || "";
+          pageToken = nextToken === pageToken ? "" : nextToken;
+
+          for (const review of reviewData.reviews || []) {
+            const text = review.comment || "";
+            const rating = STAR_RATINGS[review.starRating || ""] || 0;
+            const author = review.reviewer?.displayName || "Google reviewer";
+            reviews.push({
+              id: review.name || `${location.name}-${review.updateTime}`,
+              studio,
+              initials: initialsFor(author),
+              author,
+              date: formatDate(review.updateTime),
+              dateISO: review.updateTime,
+              rating,
+              text,
+              sentiment: sentimentFor(text, rating),
+              topics: topicsFor(text),
+              googleMapsUrl: mapsUrl,
+            });
+          }
+        } while (pageToken && ++pages < MAX_REVIEW_PAGES);
+        if (pages >= MAX_REVIEW_PAGES) errors.push(`${studio}: stopped at ${MAX_REVIEW_PAGES} pages.`);
+      } catch (error) {
+        errors.push(`${studio}: ${error instanceof Error ? error.message : "review fetch failed"}`);
+      }
+
+      locations.push({ name: studio, count: totalReviewCount, averageRating, tone: toneFor(studio), business: BUSINESS_NAME, url: mapsUrl });
     }
   }
 
-  const payload = { reviews, locations, syncedAt: new Date().toISOString(), source: "business-profile" };
-  writeWorkspace({ reviews, locations, syncedAt: payload.syncedAt, source: payload.source });
-  return NextResponse.json(payload);
+  return { reviews, locations, errors };
+}
+
+export async function POST(request: Request) {
+  if (!cronAuthorized(request) && !(await appUser())) {
+    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+  }
+
+  // ?full=1 backfills complete review history; the default keeps daily syncs cheap.
+  // ?branch=Liverpool limits a backfill to one branch so a big pull stays inside
+  // the platform request timeout. Backfill each branch in its own call.
+  const params = new URL(request.url).searchParams;
+  const full = params.get("full") === "1";
+  const branch = params.get("branch") || undefined;
+
+  const session = await googleSession();
+  if (session) {
+    try {
+      const result = await fetchBusinessProfile(await accessTokenFor(session));
+      if (result.reviews.length) return persist("business-profile", result.reviews, result.locations, result.errors);
+      return NextResponse.json({ error: result.errors.join(" ") || "Business Profile returned no reviews." }, { status: 502 });
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : "Business Profile sync failed." }, { status: 502 });
+    }
+  }
+
+  const apify = await fetchApifyReviews(full ? Number(process.env.APIFY_BACKFILL_MAX) || 5000 : undefined, branch);
+  if (apify?.reviews.length) return persist("apify", apify.reviews, apify.locations, apify.errors);
+
+  const places = await fetchPlacesReviews();
+  if (places?.reviews.length) return persist("places", places.reviews, places.locations);
+
+  if (apify?.errors.length) return NextResponse.json({ error: apify.errors.join(" ") }, { status: 502 });
+
+  const demo = demoData();
+  return persist("demo", demo.reviews, demo.locations);
 }

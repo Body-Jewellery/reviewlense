@@ -1,42 +1,12 @@
 import { topicsFor, sentimentFor } from "./review-classify";
+import { BUSINESS_NAME, branchName, formatDate, initialsFor, toneFor } from "./branches";
+import type { StoredLocation, StoredReview } from "./store";
 
-export type PlaceReview = {
-  id: string;
-  studio: string;
-  initials: string;
-  author: string;
-  date: string;
-  dateISO?: string;
-  rating: number;
-  text: string;
-  sentiment: "Positive" | "Neutral" | "Negative";
-  topics: string[];
-  googleMapsUrl: string;
-};
-
-export type PlaceLocation = { name: string; count: number; tone: string; business: string; url: string; averageRating: number };
-
-const BRANCH_TONES: Record<string, string> = {
-  "Oxford Street": "coral",
-  Liverpool: "blue",
-  Bluewater: "green",
-  Trafford: "gold",
-  Edinburgh: "coral",
-};
-
-function branchName(title: string) {
-  const lower = title.toLowerCase();
-  for (const branch of Object.keys(BRANCH_TONES)) {
-    if (lower.includes(branch.toLowerCase())) return branch;
-  }
-  return title;
-}
-
-function initialsFor(name: string) {
-  return name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase() || "GB";
-}
-
-export async function fetchPlacesReviews(): Promise<{ reviews: PlaceReview[]; locations: PlaceLocation[] } | null> {
+/**
+ * Places API (New) caps reviews at 5 per place with no pagination, so this is a
+ * preview source only. Apify or Business Profile supply the full history.
+ */
+export async function fetchPlacesReviews(): Promise<{ reviews: StoredReview[]; locations: StoredLocation[] } | null> {
   const key = process.env.GOOGLE_MAPS_API_KEY;
   const raw = process.env.PLACE_IDS;
   if (!key || !raw) return null;
@@ -49,8 +19,8 @@ export async function fetchPlacesReviews(): Promise<{ reviews: PlaceReview[]; lo
   const entries = Object.entries(places).filter(([, id]) => id);
   if (!entries.length) return null;
 
-  const reviews: PlaceReview[] = [];
-  const locations: PlaceLocation[] = [];
+  const reviews: StoredReview[] = [];
+  const locations: StoredLocation[] = [];
 
   await Promise.all(entries.map(async ([branch, placeId]) => {
     const url = `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?fields=reviews,rating,userRatingCount,displayName,googleMapsUri&key=${encodeURIComponent(key)}`;
@@ -70,8 +40,8 @@ export async function fetchPlacesReviews(): Promise<{ reviews: PlaceReview[]; lo
       }>;
     };
     const title = data.displayName?.text || branch;
-    const studio = branchName(title);
-    const tone = BRANCH_TONES[studio] || "coral";
+    const resolved = branchName(title);
+    const studio = resolved === title ? branch : resolved;
     const mapsUrl = data.googleMapsUri || "";
     for (const review of data.reviews || []) {
       const text = review.text?.text || "";
@@ -82,7 +52,7 @@ export async function fetchPlacesReviews(): Promise<{ reviews: PlaceReview[]; lo
         studio,
         initials: initialsFor(author),
         author,
-        date: review.publishTime ? new Date(review.publishTime).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "Recently",
+        date: formatDate(review.publishTime),
         dateISO: review.publishTime,
         rating: review.rating || 0,
         text,
@@ -94,8 +64,8 @@ export async function fetchPlacesReviews(): Promise<{ reviews: PlaceReview[]; lo
     locations.push({
       name: studio,
       count: data.userRatingCount || 0,
-      tone,
-      business: "Tish Lyon",
+      tone: toneFor(studio),
+      business: BUSINESS_NAME,
       url: mapsUrl,
       averageRating: data.rating || 0,
     });

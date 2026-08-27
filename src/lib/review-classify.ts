@@ -6,7 +6,13 @@ export function sentimentFor(text: string, rating?: number): "Positive" | "Neutr
   const positive = POSITIVE_RE.test(text);
   if (typeof rating === "number" && rating > 0) {
     if (rating <= 2) return "Negative";
-    if (rating >= 4) return negative ? (positive ? "Neutral" : "Negative") : "Positive";
+    // A 5-star rating is the reviewer's own verdict. Trust it over the word lists,
+    // which cannot tell "wasn't painful" or "never felt rushed" from a complaint.
+    if (rating >= 5) return "Positive";
+    // 4 stars is still a good review; only an all-negative body pulls it to Neutral.
+    if (rating === 4) return negative && !positive ? "Neutral" : "Positive";
+    // ponytail: 3 stars and unrated reviews fall back to keyword matching with no
+    // negation handling. Add a negation window if that ever misclassifies visibly.
     if (negative) return positive ? "Neutral" : "Negative";
     return positive ? "Positive" : "Neutral";
   }

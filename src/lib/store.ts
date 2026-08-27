@@ -7,17 +7,61 @@ export type StoredReview = {
   initials: string;
   author: string;
   date: string;
+  dateISO?: string;
   rating: number;
   text: string;
   sentiment: "Positive" | "Neutral" | "Negative";
   topics: string[];
+  googleMapsUrl?: string;
 };
 
 export type StoredLocation = { name: string; count: number; tone: string; business?: string; url?: string; averageRating?: number };
 
-export type WorkspaceData = { reviews: StoredReview[]; locations: StoredLocation[]; syncedAt: string | null; source?: string };
+export type ReviewSource = "demo" | "places" | "apify" | "business-profile";
 
-const file = () => path.join(process.env.DATA_DIR || ".data", "workspace.json");
+export type WorkspaceData = {
+  reviews: StoredReview[];
+  locations: StoredLocation[];
+  syncedAt: string | null;
+  source?: ReviewSource;
+  /** Locations that failed this sync, so a partial pull is visible rather than silent. */
+  errors?: string[];
+};
+
+/** Higher wins. A sync may never replace stored data with a weaker source. */
+const SOURCE_RANK: Record<string, number> = { demo: 0, places: 1, apify: 2, "business-profile": 3 };
+
+export function sourceRank(source?: string | null) {
+  return SOURCE_RANK[source || ""] ?? 0;
+}
+
+/**
+ * True when `incoming` may overwrite `existing`. Blocks the failure mode where an
+ * expired Google session drops sync to Places/demo and five fake reviews replace
+ * a full Business Profile pull.
+ */
+export function canReplace(incoming: ReviewSource, existing?: string | null, existingCount = 0) {
+  if (!existing || existingCount === 0) return true;
+  return sourceRank(incoming) >= sourceRank(existing);
+}
+
+/** Dedupe by review id, newest first. Incoming wins on conflict. */
+export function mergeReviews(existing: StoredReview[], incoming: StoredReview[]): StoredReview[] {
+  const byId = new Map(existing.map((review) => [review.id, review]));
+  for (const review of incoming) byId.set(review.id, review);
+  return [...byId.values()].sort((a, b) => (b.dateISO || "").localeCompare(a.dateISO || ""));
+}
+
+const dataDir = () => process.env.DATA_DIR || ".data";
+const file = () => path.join(dataDir(), "workspace.json");
+
+/** Write via temp file + rename so a crash mid-write cannot truncate the target. */
+export function writeJson(target: string, data: unknown) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tmp = `${target}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.renameSync(tmp, target);
+}
 
 export function readWorkspace(): WorkspaceData {
   try {
@@ -28,6 +72,5 @@ export function readWorkspace(): WorkspaceData {
 }
 
 export function writeWorkspace(data: WorkspaceData) {
-  fs.mkdirSync(path.dirname(file()), { recursive: true });
-  fs.writeFileSync(file(), JSON.stringify(data, null, 2));
+  writeJson(file(), data);
 }

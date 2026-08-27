@@ -1,9 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type { AppUser } from "@/lib/app-auth";
 import type { StoredLocation, StoredReview } from "@/lib/store";
+
+const INSIGHTS_WINDOW_MS = 60 * 86400000;
+/** Snapshot the clock hourly so re-renders get a stable value but a long-lived
+ *  server process cannot freeze the window at deploy time. */
+const CLOCK_GRANULARITY_MS = 3600000;
+const clientClockHour = () => Math.floor(Date.now() / CLOCK_GRANULARITY_MS);
+const serverClockHour = () => 0;
+const subscribeToClock = (onChange: () => void) => {
+  const timer = window.setInterval(onChange, CLOCK_GRANULARITY_MS);
+  return () => window.clearInterval(timer);
+};
 
 type Review = {
   id: number | string;
@@ -129,11 +140,15 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const liveMode = connected || Boolean(lastSynced);
   const dataReviews = liveMode ? reviewList : previewReviews;
   const scopedReviews = useMemo(() => dataReviews.filter((review) => activeStudio === "All studios" || review.studio === activeStudio), [dataReviews, activeStudio]);
+  // The clock is external mutable state, so it is read through a store rather than
+  // during render. Server snapshot is 0, which shows every review until hydration.
+  const nowHour = useSyncExternalStore(subscribeToClock, clientClockHour, serverClockHour);
+  const insightsCutoff = nowHour ? nowHour * CLOCK_GRANULARITY_MS - INSIGHTS_WINDOW_MS : 0;
   const recentReviews = useMemo(() => scopedReviews.filter((review) => {
-    if (!review.dateISO) return true;
+    if (!review.dateISO || !insightsCutoff) return true;
     const time = Date.parse(review.dateISO);
-    return Number.isNaN(time) || Date.now() - time <= 60 * 86400000;
-  }), [scopedReviews]);
+    return Number.isNaN(time) || time >= insightsCutoff;
+  }), [scopedReviews, insightsCutoff]);
   const sentimentCounts = useMemo(() => {
     const counts = { Positive: 0, Neutral: 0, Negative: 0 };
     for (const review of recentReviews) counts[review.sentiment]++;
