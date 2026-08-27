@@ -173,6 +173,11 @@ button { cursor: pointer; }
 .panel-window { margin: 4px 0 0; color: #9aa49d; font: 9px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .5px; }
 .dark-mode .panel-window { color: #8b978f; }
 footer button:disabled { opacity: .5; cursor: not-allowed; }
+footer button { padding: 7px 13px; border: 1px solid var(--coral); border-radius: 5px; background: #f5e7e2; color: #b45e4b; font: 700 11px 'DM Mono', monospace; letter-spacing: .3px; transition: background .15s, color .15s; }
+footer button:hover:not(:disabled) { background: var(--coral); color: white; }
+footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+.dark-mode footer button { border-color: #69463d; background: #3a2b27; color: #ffb09c; }
+.dark-mode footer button:hover:not(:disabled) { background: #69463d; color: #fff; }
 
 /* Responsive overrides live last on purpose: these selectors have the same
    specificity as the base rules above, so a media query placed earlier in the
