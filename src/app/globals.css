@@ -86,7 +86,8 @@ button.signout:hover { background: #f5e7e2; border-color: #e5c4b8; color: #b45e4
 
 /* Topic bars double as topic filters */
 .topic-bar { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 3px 10px; width: 100%; background: transparent; border: 0; padding: 7px 8px; border-radius: 6px; color: #64736b; font-size: 11px; cursor: pointer; text-align: left; transition: background .15s; }
-.topic-bar i { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: #e6ebe5; overflow: hidden; display: block; }
+.topic-bar i { grid-column: 1 / -1; order: 1; height: 4px; border-radius: 4px; background: #e6ebe5; overflow: hidden; display: block; }
+.rank-stars { order: 2; }
 .topic-bar em { display: block; height: 100%; border-radius: 4px; background: var(--sage); transition: width .3s ease; }
 .topic-bar:hover { background: #e9eee8; }
 .topic-bar.active { background: #e9eee8; }
@@ -135,6 +136,11 @@ button { cursor: pointer; }
 .rank-bars::-webkit-scrollbar-thumb { background: #d3dbd2; border-radius: 3px; }
 .dark-mode .rank-bars::-webkit-scrollbar-thumb { background: #3a4a42; }
 .rank-bars .empty-state { padding: 18px; font-size: 11px; }
+/* Per-artist star split. Levels with no reviews are omitted upstream, so this
+   row is only as wide as the artist actually has ratings. */
+.rank-stars { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.rank-stars span { padding: 1px 5px; border-radius: 3px; background: #f1f4f0; color: #7b8780; font: 9px 'DM Mono', monospace; }
+.dark-mode .rank-stars span { background: #2c3933; color: #b5c0b8; }
 .dark-mode .rank-bars .topic-bar.active { background: #3a2b27; }
 
 /* Custom range: native date inputs, no picker dependency. */
