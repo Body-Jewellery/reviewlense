@@ -78,6 +78,7 @@ export function mapItems(branches: Array<[string, string]>, items: ApifyItem[]):
       sentiment: sentimentFor(text, rating),
       topics: topicsFor(text),
       googleMapsUrl: item.url || "",
+      reviewUrl: item.reviewUrl || "",
     });
   }
 

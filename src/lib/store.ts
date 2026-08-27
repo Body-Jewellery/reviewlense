@@ -13,6 +13,8 @@ export type StoredReview = {
   sentiment: "Positive" | "Neutral" | "Negative";
   topics: string[];
   googleMapsUrl?: string;
+  /** Direct link to this specific review on Google Maps, when the source provides one. */
+  reviewUrl?: string;
 };
 
 export type StoredLocation = { name: string; count: number; tone: string; business?: string; url?: string; averageRating?: number };

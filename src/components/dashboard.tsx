@@ -39,6 +39,7 @@ type Review = {
   sentiment: "Positive" | "Neutral" | "Negative";
   topics: string[];
   googleMapsUrl?: string;
+  reviewUrl?: string;
 };
 
 const previewReviews: Review[] = [
@@ -248,7 +249,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
     // "location" rows and appended a duplicate "artist_mention" block, which
     // made the sheet unusable as data.
     const rows = [
-      ["location", "customer", "date", "rating", "sentiment", "topics", "artist_mentions", "reward_candidate", "review_text", "google_maps_url"],
+      ["location", "customer", "date", "rating", "sentiment", "topics", "artist_mentions", "reward_candidate", "review_text", "review_link", "google_maps_url"],
       ...reviewList.map((review) => {
         const artists = extractArtistMentions(review.text);
         return [
@@ -263,6 +264,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
           artists.join("; "),
           artists.some((artist) => rewardShortlist.includes(`${review.id}-${artist}`)) ? "Yes" : "No",
           review.text,
+          review.reviewUrl || "",
           review.googleMapsUrl || "",
         ];
       }),
