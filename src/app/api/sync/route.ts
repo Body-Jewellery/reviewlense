@@ -17,11 +17,18 @@ import { demoData } from "@/lib/demo";
 const MAX_REVIEW_PAGES = 200;
 const STAR_RATINGS: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
 
-function cronAuthorized(request: Request) {
-  const secret = process.env.CRON_SECRET;
+/**
+ * Distinguishes the three cron failure modes. A bare 401 cannot tell an unset
+ * server-side secret from a mismatched one, which makes a scheduled job that
+ * silently never runs very hard to diagnose. Reveals nothing about the value.
+ */
+function cronAuth(request: Request): "ok" | "absent" | "unconfigured" | "mismatch" {
   const provided = request.headers.get("x-cron-secret");
-  if (!secret || !provided || secret.length !== provided.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(secret), Buffer.from(provided));
+  if (!provided) return "absent";
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return "unconfigured";
+  if (secret.length !== provided.length) return "mismatch";
+  return crypto.timingSafeEqual(Buffer.from(secret), Buffer.from(provided)) ? "ok" : "mismatch";
 }
 
 function mergeLocations(existing: StoredLocation[], incoming: StoredLocation[]) {
@@ -169,8 +176,14 @@ async function fetchBusinessProfile(accessToken: string) {
 }
 
 export async function POST(request: Request) {
-  if (!cronAuthorized(request) && !(await appUser())) {
-    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
+  const cron = cronAuth(request);
+  if (cron !== "ok" && !(await appUser())) {
+    const error = cron === "unconfigured"
+      ? "Scheduled sync is not configured: CRON_SECRET is unset on the server."
+      : cron === "mismatch"
+        ? "x-cron-secret does not match the server's CRON_SECRET."
+        : "Sign in required.";
+    return NextResponse.json({ error, cronAuth: cron }, { status: 401 });
   }
 
   // ?full=1 backfills complete review history; the default keeps daily syncs cheap.
