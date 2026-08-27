@@ -129,10 +129,13 @@ button { cursor: pointer; }
 .rank-heading { margin-top: 4px; }
 .rank-bars .topic-bar em { background: var(--coral); }
 .rank-bars .topic-bar.active { background: #f5e7e2; }
+/* Every artist is listed rather than capped, so the list scrolls in place. */
+.rank-bars { max-height: 300px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.rank-bars::-webkit-scrollbar { width: 6px; }
+.rank-bars::-webkit-scrollbar-thumb { background: #d3dbd2; border-radius: 3px; }
+.dark-mode .rank-bars::-webkit-scrollbar-thumb { background: #3a4a42; }
 .rank-bars .empty-state { padding: 18px; font-size: 11px; }
-.rank-note { margin: 2px 0 0; color: #9aa49d; font: 9px 'DM Mono', monospace; }
 .dark-mode .rank-bars .topic-bar.active { background: #3a2b27; }
-.dark-mode .rank-note { color: #7d8a82; }
 
 /* Custom range: native date inputs, no picker dependency. */
 .custom-range { display: flex; gap: 8px; margin: 8px 0 2px; }
