@@ -556,7 +556,6 @@ export default function Dashboard({ user }: { user: AppUser }) {
       // Without this the demo banner never shows after a sync that fell back to
       // demo data - fabricated reviews would present as live ones.
       setDataSource(data.source || "");
-      if (user.role === "admin") fetch("/api/sync/status").then((response) => (response.ok ? response.json() : null)).then(setSyncStatus).catch(() => {});
       const added = data.newReviews ?? 0;
       setToast(
         data.errors?.length
@@ -569,6 +568,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
       setToast(error instanceof Error ? error.message : "Google sync failed.");
     } finally {
       setSyncing(false);
+      if (user.role === "admin") {
+        fetch("/api/sync/status").then((response) => (response.ok ? response.json() : null)).then(setSyncStatus).catch(() => {});
+      }
     }
   }
 
