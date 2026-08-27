@@ -632,7 +632,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
       </aside>
 
       <main className="main-content">
-        <header className="topbar"><div><p className="eyebrow">TISH LYON · REVIEW INTELLIGENCE</p><h1>Good morning, {greeting.charAt(0).toUpperCase() + greeting.slice(1)} <span>✦</span></h1></div><div className="top-actions"><button className="secondary-button" onClick={exportCsv}>↓ Export CSV</button></div></header>
+        <header className="topbar"><div><p className="eyebrow">TISH LYON · REVIEW INTELLIGENCE</p><h1>Good morning, {greeting.charAt(0).toUpperCase() + greeting.slice(1)} <span role="img" aria-label="sun">🌞</span></h1></div><div className="top-actions"><button className="secondary-button" onClick={exportCsv}>↓ Export CSV</button></div></header>
 
         {showNotice && !liveMode && !loading && <section className="notice"><span className="notice-icon">i</span><div><b>Preview mode: sample reviews are shown</b><p>Connect the Google account that manages Tish Lyon to load all five branch locations and their reviews.</p></div><button className="notice-action" onClick={() => setShowConnect(true)}>Connect Google <span>→</span></button><button className="close-notice" onClick={() => setShowNotice(false)}>×</button></section>}
 
