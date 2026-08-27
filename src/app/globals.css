@@ -173,3 +173,4 @@ button { cursor: pointer; }
    ("1 Aug 2026 - 28 Aug 2026") wrapped and pushed the title onto two lines. */
 .panel-window { margin: 4px 0 0; color: #9aa49d; font: 9px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .5px; }
 .dark-mode .panel-window { color: #8b978f; }
+footer button:disabled { opacity: .5; cursor: not-allowed; }
