@@ -315,7 +315,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
         </div>}
         <div className="sidebar-bottom">
           <button className="settings" onClick={() => setShowSettings(true)}>⚙ Settings</button>
-          <div className="profile"><span className="avatar">{(user.email[0] || "U").toUpperCase()}</span><span><b>{greeting}</b><small>{user.email} · {user.role === "admin" ? "Admin" : "Member"}</small></span><button className="dots" onClick={logout}>Sign out</button></div>
+          <div className="profile"><span className="avatar">{(user.email[0] || "U").toUpperCase()}</span><span><b>{greeting}</b><small>{user.email} · {user.role === "admin" ? "Admin" : "Member"}</small></span><button className="signout" onClick={logout}>Sign out</button></div>
         </div>
       </aside>
 
