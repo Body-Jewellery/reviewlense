@@ -104,6 +104,8 @@ button.signout:hover { background: #f5e7e2; border-color: #e5c4b8; color: #b45e4
 /* Clamp is opt-in so the See more toggle can release it. Standard property
    first, -webkit-* for the browsers that still need the box model. */
 .review-text.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* Releasing the clamp: the box model has to go too, not just the line count. */
+.review-text.clamped.expanded { display: block; -webkit-line-clamp: unset; line-clamp: unset; overflow: visible; }
 .review-text.no-text { color: #9aa49d; font-style: italic; }
 .dark-mode .review-text.no-text { color: #7d8a82; }
 button { cursor: pointer; }
@@ -112,3 +114,12 @@ button { cursor: pointer; }
 .see-more:hover { text-decoration: underline; }
 .see-more:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; border-radius: 3px; }
 .settings-action:disabled { opacity: .5; cursor: not-allowed; }
+
+.topic-row { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+.topic-row .topic-bar { min-width: 0; }
+.topic-delete { flex-shrink: 0; background: transparent; border: 0; padding: 4px 6px; margin-left: 2px; border-radius: 4px; color: transparent; font-size: 15px; line-height: 1; cursor: pointer; transition: color .15s, background .15s; }
+.topic-row:hover .topic-delete, .topic-delete:focus-visible { color: #a4ada6; }
+.topic-delete:hover { color: var(--coral); background: #f5e7e2; }
+.topic-delete:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
+.dark-mode .topic-row:hover .topic-delete, .dark-mode .topic-delete:focus-visible { color: #8b978f; }
+.dark-mode .topic-delete:hover { color: #ffb09c; background: #3a2b27; }
