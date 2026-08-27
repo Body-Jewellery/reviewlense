@@ -7,7 +7,9 @@ import type { StoredLocation, StoredReview } from "@/lib/store";
 import { matchesCustomTopic } from "@/lib/review-classify";
 import BrandMark from "@/components/brand-mark";
 
-/** 0 means all time. 7/30/90 mirror Google Analytics presets; 60 kept for continuity. */
+/** 0 means all time, CUSTOM_DAYS an explicit from/to range. 7/30/90 mirror the
+ *  analytics-dashboard presets; 60 is kept for continuity. */
+const CUSTOM_DAYS = -1;
 const WINDOW_OPTIONS: Array<{ days: number; label: string; short: string }> = [
   { days: 7, label: "last 7 days", short: "7d" },
   { days: 30, label: "last 30 days", short: "30d" },
@@ -15,7 +17,93 @@ const WINDOW_OPTIONS: Array<{ days: number; label: string; short: string }> = [
   { days: 90, label: "last 90 days", short: "90d" },
   { days: 365, label: "last 12 months", short: "1y" },
   { days: 0, label: "all time", short: "All" },
+  { days: CUSTOM_DAYS, label: "a custom range", short: "Custom" },
 ];
+
+/** A preset (days) or an explicit range. from/to are yyyy-mm-dd, as <input type="date"> gives. */
+type WindowState = { days: number; from: string; to: string };
+const DEFAULT_WINDOW: WindowState = { days: 60, from: "", to: "" };
+const OPEN_END = Number.MAX_SAFE_INTEGER;
+const DAY_MS = 86400000;
+
+function readWindow(key: string): WindowState | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WindowState;
+    if (!WINDOW_OPTIONS.some((option) => option.days === parsed?.days)) return null;
+    return { days: parsed.days, from: parsed.from || "", to: parsed.to || "" };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves a window to an inclusive millisecond range. nowMs is 0 before
+ * hydration, which yields an open range so the server and client agree.
+ */
+function windowRange(state: WindowState, nowMs: number) {
+  if (state.days === CUSTOM_DAYS) {
+    // Normalise the dates before deriving boundaries: swapping the computed
+    // endpoints instead would put the inclusive end-of-day on the wrong side.
+    let { from, to } = state;
+    if (from && to && from > to) [from, to] = [to, from];
+    // Parsed as UTC to match the reviews' own ISO timestamps. Local-time
+    // parsing put the boundary an hour out under BST, so a review posted late
+    // on the end date fell outside a range that named that date.
+    const start = from ? Date.parse(`${from}T00:00:00Z`) : NaN;
+    // The end date is inclusive: picking 30 June means through that whole day.
+    const end = to ? Date.parse(`${to}T00:00:00Z`) + DAY_MS - 1 : NaN;
+    return {
+      from: Number.isNaN(start) ? 0 : start,
+      to: Number.isNaN(end) ? OPEN_END : end,
+    };
+  }
+  if (!state.days || !nowMs) return { from: 0, to: OPEN_END };
+  return { from: nowMs - state.days * DAY_MS, to: OPEN_END };
+}
+
+const shortDate = (value: string) => new Date(`${value}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+function windowLabelFor(state: WindowState) {
+  if (state.days !== CUSTOM_DAYS) return WINDOW_OPTIONS.find((option) => option.days === state.days)?.label || "all time";
+  if (state.from && state.to) return `${shortDate(state.from)} – ${shortDate(state.to)}`;
+  if (state.from) return `since ${shortDate(state.from)}`;
+  if (state.to) return `up to ${shortDate(state.to)}`;
+  return "a custom range";
+}
+
+function inWindow(dateISO: string | undefined, range: { from: number; to: number }) {
+  // Undated reviews are never hidden by a window; a missing date is not evidence.
+  if (!dateISO) return true;
+  const time = Date.parse(dateISO);
+  return Number.isNaN(time) || (time >= range.from && time <= range.to);
+}
+
+/** Preset buttons plus native date inputs when Custom is chosen. */
+function WindowPicker({ label, state, onChange, compact }: { label: string; state: WindowState; onChange: (next: WindowState) => void; compact?: boolean }) {
+  return (
+    <>
+      <div className={`window-picker${compact ? " compact" : ""}`} role="group" aria-label={label}>
+        {WINDOW_OPTIONS.map((option) => (
+          <button
+            key={option.days}
+            className={state.days === option.days ? "window-option active" : "window-option"}
+            onClick={() => onChange({ ...state, days: option.days })}
+          >
+            {option.short}
+          </button>
+        ))}
+      </div>
+      {state.days === CUSTOM_DAYS && (
+        <div className="custom-range">
+          <label>From<input type="date" value={state.from} max={state.to || undefined} onChange={(event) => onChange({ ...state, from: event.target.value })} /></label>
+          <label>To<input type="date" value={state.to} min={state.from || undefined} onChange={(event) => onChange({ ...state, to: event.target.value })} /></label>
+        </div>
+      )}
+    </>
+  );
+}
 /** Snapshot the clock hourly so re-renders get a stable value but a long-lived
  *  server process cannot freeze the window at deploy time. */
 const CLOCK_GRANULARITY_MS = 3600000;
@@ -144,9 +232,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [invitePassword, setInvitePassword] = useState("");
   const [locationsOpen, setLocationsOpen] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
-  const [windowDays, setWindowDays] = useState(60);
-  const [artistWindowDays, setArtistWindowDays] = useState(60);
-  const [rankWindowDays, setRankWindowDays] = useState(60);
+  const [pulseWindow, setPulseWindow] = useState<WindowState>(DEFAULT_WINDOW);
+  const [artistWindow, setArtistWindow] = useState<WindowState>(DEFAULT_WINDOW);
+  const [rankWindow, setRankWindow] = useState<WindowState>(DEFAULT_WINDOW);
   const [activeArtist, setActiveArtist] = useState("");
   const [activeTopic, setActiveTopic] = useState("");
   const [loading, setLoading] = useState(true);
@@ -159,12 +247,12 @@ export default function Dashboard({ user }: { user: AppUser }) {
       if (savedTheme) setTheme(savedTheme);
       if (savedTopics) setTopics(JSON.parse(savedTopics));
       if (savedRewards) setRewardShortlist(JSON.parse(savedRewards));
-      const savedWindow = Number(window.localStorage.getItem("reviewlens-window"));
-      if (WINDOW_OPTIONS.some((option) => option.days === savedWindow)) setWindowDays(savedWindow);
-      const savedArtistWindow = Number(window.localStorage.getItem("reviewlens-artist-window"));
-      if (WINDOW_OPTIONS.some((option) => option.days === savedArtistWindow)) setArtistWindowDays(savedArtistWindow);
-      const savedRankWindow = Number(window.localStorage.getItem("reviewlens-rank-window"));
-      if (WINDOW_OPTIONS.some((option) => option.days === savedRankWindow)) setRankWindowDays(savedRankWindow);
+      const savedPulse = readWindow("reviewlens-window");
+      if (savedPulse) setPulseWindow(savedPulse);
+      const savedArtist = readWindow("reviewlens-artist-window");
+      if (savedArtist) setArtistWindow(savedArtist);
+      const savedRank = readWindow("reviewlens-rank-window");
+      if (savedRank) setRankWindow(savedRank);
       setHydrated(true);
       const googleStatus = new URLSearchParams(window.location.search).get("google");
       if (googleStatus && googleStatus !== "connected") {
@@ -225,11 +313,12 @@ export default function Dashboard({ user }: { user: AppUser }) {
   // The clock is external mutable state, so it is read through a store rather than
   // during render. Server snapshot is 0, which shows every review until hydration.
   const nowHour = useSyncExternalStore(subscribeToClock, clientClockHour, serverClockHour);
-  const insightsCutoff = nowHour && windowDays ? nowHour * CLOCK_GRANULARITY_MS - windowDays * 86400000 : 0;
+  const nowMs = nowHour * CLOCK_GRANULARITY_MS;
+  const pulseRange = useMemo(() => windowRange(pulseWindow, nowMs), [pulseWindow, nowMs]);
   const scopeLabel = activeStudio === "All studios" ? "Across all locations" : activeStudio;
-  const windowLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label || "all time";
-  const rankCutoff = nowHour && rankWindowDays ? nowHour * CLOCK_GRANULARITY_MS - rankWindowDays * 86400000 : 0;
-  const rankWindowLabel = WINDOW_OPTIONS.find((option) => option.days === rankWindowDays)?.label || "all time";
+  const windowLabel = windowLabelFor(pulseWindow);
+  const rankRange = useMemo(() => windowRange(rankWindow, nowMs), [rankWindow, nowMs]);
+  const rankWindowLabel = windowLabelFor(rankWindow);
   const RANK_LIMIT = 8;
   /**
    * Distinct customers per artist, not raw mentions: one review is one customer
@@ -239,10 +328,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
     const reviewersByArtist = new Map<string, Set<string>>();
     for (const review of dataReviews) {
       if (activeStudio !== "All studios" && review.studio !== activeStudio) continue;
-      if (review.dateISO && rankCutoff) {
-        const time = Date.parse(review.dateISO);
-        if (!Number.isNaN(time) && time < rankCutoff) continue;
-      }
+      if (!inWindow(review.dateISO, rankRange)) continue;
       for (const artist of extractArtistMentions(review.text)) {
         const seen = reviewersByArtist.get(artist) || new Set<string>();
         seen.add(String(review.id));
@@ -253,27 +339,19 @@ export default function Dashboard({ user }: { user: AppUser }) {
       .map(([artist, reviewers]) => ({ artist, count: reviewers.size }))
       .sort((a, b) => b.count - a.count || a.artist.localeCompare(b.artist));
     return { rows: ranked.slice(0, RANK_LIMIT), hidden: Math.max(0, ranked.length - RANK_LIMIT) };
-  }, [dataReviews, activeStudio, rankCutoff]);
+  }, [dataReviews, activeStudio, rankRange]);
   const maxArtistCount = Math.max(1, ...artistRanking.rows.map((row) => row.count));
-  const artistCutoff = nowHour && artistWindowDays ? nowHour * CLOCK_GRANULARITY_MS - artistWindowDays * 86400000 : 0;
-  const artistWindowLabel = WINDOW_OPTIONS.find((option) => option.days === artistWindowDays)?.label || "all time";
-  function pickWindow(days: number) {
-    setWindowDays(days);
-    try { window.localStorage.setItem("reviewlens-window", String(days)); } catch {}
+  const artistRange = useMemo(() => windowRange(artistWindow, nowMs), [artistWindow, nowMs]);
+  const artistWindowLabel = windowLabelFor(artistWindow);
+  function persistWindow(key: string, next: WindowState) {
+    try { window.localStorage.setItem(key, JSON.stringify(next)); } catch {}
   }
-  function pickArtistWindow(days: number) {
-    setArtistWindowDays(days);
-    try { window.localStorage.setItem("reviewlens-artist-window", String(days)); } catch {}
-  }
-  function pickRankWindow(days: number) {
-    setRankWindowDays(days);
-    try { window.localStorage.setItem("reviewlens-rank-window", String(days)); } catch {}
-  }
+  const pickPulse = (next: WindowState) => { setPulseWindow(next); persistWindow("reviewlens-window", next); };
+  const pickArtist = (next: WindowState) => { setArtistWindow(next); persistWindow("reviewlens-artist-window", next); };
+  const pickRank = (next: WindowState) => { setRankWindow(next); persistWindow("reviewlens-rank-window", next); };
   const recentReviews = useMemo(() => scopedReviews.filter((review) => {
-    if (!review.dateISO || !insightsCutoff) return true;
-    const time = Date.parse(review.dateISO);
-    return Number.isNaN(time) || time >= insightsCutoff;
-  }), [scopedReviews, insightsCutoff]);
+    return inWindow(review.dateISO, pulseRange);
+  }), [scopedReviews, pulseRange]);
   const sentimentCounts = useMemo(() => {
     const counts = { Positive: 0, Neutral: 0, Negative: 0 };
     for (const review of recentReviews) counts[review.sentiment]++;
@@ -288,9 +366,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const artistMentionReviews = dataReviews.filter((review) => {
     const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
     if (!studioMatch || review.rating !== 5 || !extractArtistMentions(review.text).length) return false;
-    if (!review.dateISO || !artistCutoff) return true;
-    const time = Date.parse(review.dateISO);
-    return Number.isNaN(time) || time >= artistCutoff;
+    return inWindow(review.dateISO, artistRange);
   });
   // Counted over the same studio and topic scope the feed uses, so the badge
   // cannot disagree with the list it filters to.
@@ -496,9 +572,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
 
         <section className="metrics"><div className="metric-card"><span className="metric-label">Reviews monitored</span><strong>{scopedReviews.length}</strong><small className="neutral-stat">{liveMode ? (reviewList.length ? scopeLabel : "No reviews returned") : "Preview data"}</small></div><div className="metric-card"><span className="metric-label">5-star mentions</span><strong>{scopedReviews.filter((review) => review.rating === 5 && extractArtistMentions(review.text).length > 0).length}</strong><small className="neutral-stat">{liveMode ? scopeLabel : "Preview data"}</small></div><div className="metric-card"><span className="metric-label">Avg. rating</span><strong>{scopedReviews.length ? (scopedReviews.reduce((sum, review) => sum + review.rating, 0) / scopedReviews.length).toFixed(1) : "—"} <small>{scopedReviews.length ? "/ 5" : ""}</small></strong><small className="neutral-stat">{liveMode ? scopeLabel : "Preview data"}</small></div><div className="metric-card"><span className="metric-label">Positive sentiment</span><strong>{scopedReviews.length ? `${Math.round(scopedReviews.filter((review) => review.sentiment === "Positive").length / scopedReviews.length * 100)}%` : "—"}</strong><small className="neutral-stat">{liveMode ? scopeLabel : "Preview data"}</small></div></section>
 
-        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{!liveMode ? "Review preview" : activeFilter === "Priority" ? "Priority reviews" : activeFilter === "All reviews" ? "All reviews" : `${activeFilter} reviews`}{activeTopic && <span className="heading-topic"> · {activeTopic}</span>}{activeArtist && <span className="heading-topic"> · {activeArtist}</span>}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "Sample data shown until public sync"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setActiveTopic(""); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{priorityCount}</span>}</button>)}{activeTopic && <button className="filter active topic-filter" onClick={() => { setActiveTopic(""); setReviewPage(1); }}>{activeTopic} ×</button>}{activeArtist && <button className="filter active topic-filter" onClick={() => { setActiveArtist(""); setReviewPage(1); }}>{activeArtist} ×</button>}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = extractArtistMentions(review.text); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div>{review.text ? <ReviewText text={review.text} /> : <p className="review-text no-text">Rating only — no written review.</p>}<div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{loading ? "Loading reviews…" : liveMode ? "No reviews match this view." : "No reviews match this filter."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (reviewPage - 1) * reviewsPerPage + 1 : 0}–{Math.min(reviewPage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={reviewPage === 1} onClick={() => setReviewPage((page) => Math.max(1, page - 1))}>←</button><b>Page {reviewPage} of {totalReviewPages}</b><button disabled={reviewPage === totalReviewPages} onClick={() => setReviewPage((page) => Math.min(totalReviewPages, page + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>{artistMentionReviews.length} mention{artistMentionReviews.length === 1 ? "" : "s"} · {artistWindowLabel}</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><div className="window-picker compact" role="group" aria-label="Artist mentions time window">{WINDOW_OPTIONS.map((option) => <button key={option.days} className={artistWindowDays === option.days ? "window-option active" : "window-option"} onClick={() => pickArtistWindow(option.days)}>{option.short}</button>)}</div><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => extractArtistMentions(review.text).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio} <i>·</i> {review.date}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No 5-star artist mentions yet.</div>}</div></section>
+        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{!liveMode ? "Review preview" : activeFilter === "Priority" ? "Priority reviews" : activeFilter === "All reviews" ? "All reviews" : `${activeFilter} reviews`}{activeTopic && <span className="heading-topic"> · {activeTopic}</span>}{activeArtist && <span className="heading-topic"> · {activeArtist}</span>}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "Sample data shown until public sync"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setActiveTopic(""); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{priorityCount}</span>}</button>)}{activeTopic && <button className="filter active topic-filter" onClick={() => { setActiveTopic(""); setReviewPage(1); }}>{activeTopic} ×</button>}{activeArtist && <button className="filter active topic-filter" onClick={() => { setActiveArtist(""); setReviewPage(1); }}>{activeArtist} ×</button>}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = extractArtistMentions(review.text); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div>{review.text ? <ReviewText text={review.text} /> : <p className="review-text no-text">Rating only — no written review.</p>}<div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{loading ? "Loading reviews…" : liveMode ? "No reviews match this view." : "No reviews match this filter."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (reviewPage - 1) * reviewsPerPage + 1 : 0}–{Math.min(reviewPage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={reviewPage === 1} onClick={() => setReviewPage((page) => Math.max(1, page - 1))}>←</button><b>Page {reviewPage} of {totalReviewPages}</b><button disabled={reviewPage === totalReviewPages} onClick={() => setReviewPage((page) => Math.min(totalReviewPages, page + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>{artistMentionReviews.length} mention{artistMentionReviews.length === 1 ? "" : "s"} · {artistWindowLabel}</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><WindowPicker compact label="Artist mentions time window" state={artistWindow} onChange={pickArtist} /><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => extractArtistMentions(review.text).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio} <i>·</i> {review.date}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No 5-star artist mentions yet.</div>}</div></section>
 
-          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>{activeStudio === "All studios" ? "Across all locations" : activeStudio} · {windowLabel}</p></div></div><div className="window-picker" role="group" aria-label="Insights time window">{WINDOW_OPTIONS.map((option) => <button key={option.days} className={windowDays === option.days ? "window-option active" : "window-option"} onClick={() => pickWindow(option.days)}>{option.short}</button>)}</div><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend">{(["Positive", "Neutral", "Negative"] as const).map((sentiment) => <button key={sentiment} className={`legend-item ${activeFilter === sentiment ? "active" : ""}`} onClick={() => { changeFilter(activeFilter === sentiment ? "All reviews" : sentiment); }} aria-label={`Show ${sentiment.toLowerCase()} reviews`}><i className={`legend-dot ${sentiment.toLowerCase()}`} />{sentiment} <b>{sentimentCounts[sentiment]}</b></button>)}</div></div><div className="topic-heading"><h3>What guests talk about</h3><span>{recentReviews.length} reviews</span><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{topicCounts.map((item) => <div className="topic-row" key={item.topic}><button className={`topic-bar ${activeTopic === item.topic ? "active" : ""}`} onClick={() => { setActiveTopic(activeTopic === item.topic ? "" : item.topic); setReviewPage(1); }} aria-label={`Filter reviews about ${item.topic}`}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></button><button className="topic-delete" onClick={() => removeTopic(item.topic)} aria-label={`Remove the ${item.topic} topic`} title={`Remove ${item.topic}`}>×</button></div>)}</div><div className="topic-heading rank-heading"><h3>Most mentioned artists</h3><span>{rankWindowLabel}</span></div><div className="window-picker compact" role="group" aria-label="Artist ranking time window">{WINDOW_OPTIONS.map((option) => <button key={option.days} className={rankWindowDays === option.days ? "window-option active" : "window-option"} onClick={() => pickRankWindow(option.days)}>{option.short}</button>)}</div><div className="topic-bars rank-bars">{artistRanking.rows.length ? artistRanking.rows.map((row) => <button key={row.artist} className={`topic-bar ${activeArtist === row.artist ? "active" : ""}`} onClick={() => { setActiveArtist(activeArtist === row.artist ? "" : row.artist); setReviewPage(1); }} aria-label={`Filter reviews mentioning ${row.artist}`}><span>{row.artist}</span><b>{row.count}</b><i><em style={{ width: `${(row.count / maxArtistCount) * 100}%` }} /></i></button>) : <div className="empty-state">No artist mentions in this period.</div>}</div>{artistRanking.hidden > 0 && <p className="rank-note">+{artistRanking.hidden} more artist{artistRanking.hidden === 1 ? "" : "s"} below the top {RANK_LIMIT}.</p>}</aside></section>
+          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>{activeStudio === "All studios" ? "Across all locations" : activeStudio} · {windowLabel}</p></div></div><WindowPicker label="Insights time window" state={pulseWindow} onChange={pickPulse} /><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend">{(["Positive", "Neutral", "Negative"] as const).map((sentiment) => <button key={sentiment} className={`legend-item ${activeFilter === sentiment ? "active" : ""}`} onClick={() => { changeFilter(activeFilter === sentiment ? "All reviews" : sentiment); }} aria-label={`Show ${sentiment.toLowerCase()} reviews`}><i className={`legend-dot ${sentiment.toLowerCase()}`} />{sentiment} <b>{sentimentCounts[sentiment]}</b></button>)}</div></div><div className="topic-heading"><h3>What guests talk about</h3><span>{recentReviews.length} reviews</span><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{topicCounts.map((item) => <div className="topic-row" key={item.topic}><button className={`topic-bar ${activeTopic === item.topic ? "active" : ""}`} onClick={() => { setActiveTopic(activeTopic === item.topic ? "" : item.topic); setReviewPage(1); }} aria-label={`Filter reviews about ${item.topic}`}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></button><button className="topic-delete" onClick={() => removeTopic(item.topic)} aria-label={`Remove the ${item.topic} topic`} title={`Remove ${item.topic}`}>×</button></div>)}</div><div className="topic-heading rank-heading"><h3>Most mentioned artists</h3><span>{rankWindowLabel}</span></div><WindowPicker compact label="Artist ranking time window" state={rankWindow} onChange={pickRank} /><div className="topic-bars rank-bars">{artistRanking.rows.length ? artistRanking.rows.map((row) => <button key={row.artist} className={`topic-bar ${activeArtist === row.artist ? "active" : ""}`} onClick={() => { setActiveArtist(activeArtist === row.artist ? "" : row.artist); setReviewPage(1); }} aria-label={`Filter reviews mentioning ${row.artist}`}><span>{row.artist}</span><b>{row.count}</b><i><em style={{ width: `${(row.count / maxArtistCount) * 100}%` }} /></i></button>) : <div className="empty-state">No artist mentions in this period.</div>}</div>{artistRanking.hidden > 0 && <p className="rank-note">+{artistRanking.hidden} more artist{artistRanking.hidden === 1 ? "" : "s"} below the top {RANK_LIMIT}.</p>}</aside></section>
         <footer>Last synced <b>{syncing ? "Syncing now..." : lastSynced ? new Date(lastSynced).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "Never"}</b><span>·</span><button onClick={() => syncReviews()}>{syncing ? "Please wait" : "Sync now"}</button></footer>
         {toast && <div className="toast" role="status">{toast}</div>}
       </main>

@@ -261,4 +261,39 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// --- custom date range arithmetic ---------------------------------------------
+// Mirrors windowRange/inWindow in dashboard.tsx. The end date must be inclusive
+// of the whole day, and a backwards range must be tolerated rather than empty.
+{
+  const DAY = 86400000;
+  const range = (fromInput: string, toInput: string) => {
+    let from = fromInput;
+    let to = toInput;
+    if (from && to && from > to) [from, to] = [to, from];
+    const parsedFrom = from ? Date.parse(`${from}T00:00:00Z`) : NaN;
+    const parsedTo = to ? Date.parse(`${to}T00:00:00Z`) + DAY - 1 : NaN;
+    return {
+      from: Number.isNaN(parsedFrom) ? 0 : parsedFrom,
+      to: Number.isNaN(parsedTo) ? Number.MAX_SAFE_INTEGER : parsedTo,
+    };
+  };
+  const within = (iso: string | undefined, r: { from: number; to: number }) => {
+    if (!iso) return true;
+    const t = Date.parse(iso);
+    return Number.isNaN(t) || (t >= r.from && t <= r.to);
+  };
+
+  const june = range("2026-06-01", "2026-06-30");
+  assert.equal(within("2026-06-01T00:00:00Z", june), true, "start of the from-day is included");
+  assert.equal(within("2026-06-30T23:59:00Z", june), true, "the to-day is inclusive to its end");
+  assert.equal(within("2026-07-01T00:01:00Z", june), false, "the next day is out");
+  assert.equal(within("2026-05-31T23:00:00Z", june), false, "the previous day is out");
+  assert.equal(within(undefined, june), true, "an undated review is never hidden by a window");
+  assert.equal(within("not-a-date", june), true, "an unparseable date is never hidden either");
+
+  assert.deepEqual(range("2026-06-30", "2026-06-01"), june, "a backwards range is swapped, not emptied");
+  assert.equal(within("2020-01-01T00:00:00Z", range("", "2026-06-30")), true, "no from means no lower bound");
+  assert.equal(within("2030-01-01T00:00:00Z", range("2026-06-01", "")), true, "no to means no upper bound");
+}
+
 console.log("selfcheck OK");

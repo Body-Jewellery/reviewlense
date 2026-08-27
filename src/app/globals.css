@@ -133,3 +133,13 @@ button { cursor: pointer; }
 .rank-note { margin: 2px 0 0; color: #9aa49d; font: 9px 'DM Mono', monospace; }
 .dark-mode .rank-bars .topic-bar.active { background: #3a2b27; }
 .dark-mode .rank-note { color: #7d8a82; }
+
+/* Custom range: native date inputs, no picker dependency. */
+.custom-range { display: flex; gap: 8px; margin: 8px 0 2px; }
+.custom-range label { flex: 1; min-width: 0; display: grid; gap: 3px; color: #8a958e; font: 9px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .4px; }
+.custom-range input { width: 100%; min-width: 0; padding: 5px 6px; border: 1px solid var(--line); border-radius: 5px; background: white; color: var(--ink); font: 10px 'DM Mono', monospace; }
+.custom-range input:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
+.dark-mode .custom-range label { color: #a1ada5; }
+.dark-mode .custom-range input { background: #18211e; border-color: #3a4a42; color: var(--ink); }
+/* The native calendar glyph is near-black and vanishes on the dark surface. */
+.dark-mode .custom-range input::-webkit-calendar-picker-indicator { filter: invert(1) opacity(.7); }
