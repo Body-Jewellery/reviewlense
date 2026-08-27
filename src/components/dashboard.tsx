@@ -38,6 +38,7 @@ type Review = {
   artist?: string;
   sentiment: "Positive" | "Neutral" | "Negative";
   topics: string[];
+  googleMapsUrl?: string;
 };
 
 const previewReviews: Review[] = [
@@ -242,16 +243,33 @@ export default function Dashboard({ user }: { user: AppUser }) {
   }
 
   function exportCsv() {
+    if (!reviewList.length) return setToast("Nothing to export yet — sync reviews first.");
+    // One flat table, one row per review. The old export prepended near-empty
+    // "location" rows and appended a duplicate "artist_mention" block, which
+    // made the sheet unusable as data.
     const rows = [
-      ["record_type", "location", "customer", "date", "rating", "sentiment", "artist_name", "artist_mentioned", "reward_candidate", "topics", "review_text", "google_maps_url"],
-      ...locationList.map((location) => ["location", location.name, "", "", "", "", "", "", "", "", "", location.url || ""]),
+      ["location", "customer", "date", "rating", "sentiment", "topics", "artist_mentions", "reward_candidate", "review_text", "google_maps_url"],
       ...reviewList.map((review) => {
         const artists = extractArtistMentions(review.text);
-        return ["review", review.studio, review.author, review.date, String(review.rating), review.sentiment, artists.join("; "), artists.length ? "Yes" : "No", artists.some((artist) => rewardShortlist.includes(`${review.id}-${artist}`)) ? "Yes" : "No", review.topics.join("; "), review.text, ""];
+        return [
+          review.studio,
+          review.author,
+          // ISO date: the display string ("24 Aug 2026") gets parsed and then
+          // clipped to ###### by Excel; yyyy-mm-dd is unambiguous and sortable.
+          review.dateISO ? review.dateISO.slice(0, 10) : "",
+          review.rating ? String(review.rating) : "",
+          review.sentiment,
+          review.topics.join("; "),
+          artists.join("; "),
+          artists.some((artist) => rewardShortlist.includes(`${review.id}-${artist}`)) ? "Yes" : "No",
+          review.text,
+          review.googleMapsUrl || "",
+        ];
       }),
-      ...reviewList.filter((review) => review.rating === 5 && extractArtistMentions(review.text).length).flatMap((review) => extractArtistMentions(review.text).map((artist) => ["artist_mention", review.studio, review.author, review.date, String(review.rating), review.sentiment, artist, "Yes", rewardShortlist.includes(`${review.id}-${artist}`) ? "Yes" : "No", review.topics.join("; "), review.text, ""])),
     ];
-    const csv = rows.map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(",")).join("\n");
+    // Prefix cells Excel would execute: review text is written by the public.
+    const safe = (cell: string) => (/^[=+\-@]/.test(cell) ? `'${cell}` : cell);
+    const csv = rows.map((row) => row.map((cell) => `"${safe(cell).replaceAll('"', '""')}"`).join(",")).join("\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     link.download = `reviewlens-export-${new Date().toISOString().slice(0, 10)}.csv`;
