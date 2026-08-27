@@ -159,3 +159,8 @@ button { cursor: pointer; }
 .dark-mode .rating-row:hover, .dark-mode .rating-row.active { background: #2f3e37; }
 .dark-mode .rating-row i { background: #34423b; }
 .dark-mode .rating-star { color: #a1ada5; }
+
+/* Window label on its own line: as a heading sibling the custom date range
+   ("1 Aug 2026 - 28 Aug 2026") wrapped and pushed the title onto two lines. */
+.panel-window { margin: 4px 0 0; color: #9aa49d; font: 9px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .5px; }
+.dark-mode .panel-window { color: #8b978f; }
