@@ -1,5 +1,5 @@
 import { topicsFor, sentimentFor } from "./review-classify";
-import { BUSINESS_NAME, branchName, formatDate, initialsFor, toneFor } from "./branches";
+import { BUSINESS_NAME, branchName, branchPlaceIds, formatDate, initialsFor, toneFor } from "./branches";
 import type { StoredLocation, StoredReview } from "./store";
 
 /**
@@ -8,16 +8,8 @@ import type { StoredLocation, StoredReview } from "./store";
  */
 export async function fetchPlacesReviews(): Promise<{ reviews: StoredReview[]; locations: StoredLocation[] } | null> {
   const key = process.env.GOOGLE_MAPS_API_KEY;
-  const raw = process.env.PLACE_IDS;
-  if (!key || !raw) return null;
-  let places: Record<string, string>;
-  try {
-    places = JSON.parse(raw) as Record<string, string>;
-  } catch {
-    return null;
-  }
-  const entries = Object.entries(places).filter(([, id]) => id);
-  if (!entries.length) return null;
+  const entries = branchPlaceIds();
+  if (!key || !entries.length) return null;
 
   const reviews: StoredReview[] = [];
   const locations: StoredLocation[] = [];

@@ -1,5 +1,5 @@
 import { sentimentFor, topicsFor } from "./review-classify";
-import { BUSINESS_NAME, branchMapsUrls, branchName, formatDate, initialsFor, toneFor } from "./branches";
+import { BUSINESS_NAME, branchName, branchPlaceIds, duplicatePlaceId, formatDate, initialsFor, toneFor } from "./branches";
 import type { StoredLocation, StoredReview } from "./store";
 
 const ACTOR = process.env.APIFY_ACTOR || "compass~google-maps-reviews-scraper";
@@ -20,35 +20,50 @@ type ApifyItem = {
   reviewsCount?: number;
 };
 
-/** Returns the first Maps URL claimed by more than one branch, or null. */
-export function duplicateUrl(branches: Array<[string, string]>) {
-  const seen = new Set<string>();
-  for (const [, url] of branches) {
-    const normalized = url.trim().replace(/\/+$/, "").toLowerCase();
-    if (seen.has(normalized)) return url;
-    seen.add(normalized);
-  }
-  return null;
-}
+export type ApifyResult = {
+  reviews: StoredReview[];
+  locations: StoredLocation[];
+  errors: string[];
+  /** Rows the actor returned, which is what Apify bills for. */
+  fetched: number;
+};
 
-export function mapItems(branch: string, mapsUrl: string, items: ApifyItem[]) {
+/**
+ * Groups actor output by place id and maps it onto stored review shape.
+ * Exported for the self-check, which is where the field-name tolerance is pinned.
+ */
+export function mapItems(branches: Array<[string, string]>, items: ApifyItem[]): ApifyResult {
+  const branchByPlaceId = new Map(branches.map(([branch, placeId]) => [placeId, branch]));
   const reviews: StoredReview[] = [];
-  let count = 0;
-  let averageRating = 0;
-  let title = branch;
+  const stats = new Map<string, { title: string; count: number; averageRating: number; url: string }>();
+  const errors: string[] = [];
+  const unknown = new Set<string>();
 
   for (const item of items) {
-    if (item.title) title = item.title;
-    if (item.reviewsCount) count = item.reviewsCount;
-    if (item.totalScore) averageRating = item.totalScore;
+    const placeId = item.placeId || "";
+    const branch = branchByPlaceId.get(placeId);
+    if (!branch) {
+      // Attributing a review to the wrong studio is worse than dropping it.
+      if (placeId) unknown.add(placeId);
+      continue;
+    }
+
+    const resolved = branchName(item.title || branch);
+    const studio = resolved === (item.title || branch) ? branch : resolved;
+
+    const entry = stats.get(branch) || { title: item.title || branch, count: 0, averageRating: 0, url: item.url || "" };
+    if (item.reviewsCount) entry.count = item.reviewsCount;
+    if (item.totalScore) entry.averageRating = item.totalScore;
+    if (item.url) entry.url = item.url;
+    stats.set(branch, entry);
 
     const text = (item.text || "").trim();
     if (!text) continue;
     const author = item.reviewerName || item.name || "Google reviewer";
     const rating = item.stars || 0;
     reviews.push({
-      id: item.reviewId || item.reviewUrl || `${item.placeId || branch}-${item.publishedAtDate}-${author}`,
-      studio: branchName(title) === title ? branch : branchName(title),
+      id: item.reviewId || item.reviewUrl || `${placeId}-${item.publishedAtDate}-${author}`,
+      studio,
       initials: initialsFor(author),
       author,
       date: formatDate(item.publishedAtDate),
@@ -57,76 +72,78 @@ export function mapItems(branch: string, mapsUrl: string, items: ApifyItem[]) {
       text,
       sentiment: sentimentFor(text, rating),
       topics: topicsFor(text),
-      googleMapsUrl: item.url || mapsUrl,
+      googleMapsUrl: item.url || "",
     });
   }
 
-  const studio = reviews[0]?.studio || branch;
-  const location: StoredLocation = {
-    name: studio,
-    count: count || reviews.length,
-    tone: toneFor(studio),
-    business: BUSINESS_NAME,
-    url: mapsUrl,
-    averageRating,
-  };
-  return { reviews, location };
-}
+  if (unknown.size) errors.push(`Ignored reviews for unconfigured place ids: ${[...unknown].join(", ")}`);
 
-async function runActor(token: string, mapsUrl: string, maxReviews: number) {
-  const endpoint = `https://api.apify.com/v2/acts/${ACTOR}/run-sync-get-dataset-items?token=${encodeURIComponent(token)}&timeout=300`;
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      startUrls: [{ url: mapsUrl }],
-      maxReviews,
-      reviewsSort: "newest",
-      language: "en",
-      personalData: true,
-    }),
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`Apify ${response.status}: ${(await response.text()).slice(0, 200)}`);
-  return await response.json() as ApifyItem[];
+  const locations: StoredLocation[] = [...stats.entries()].map(([branch, entry]) => ({
+    name: branch,
+    count: entry.count,
+    tone: toneFor(branch),
+    business: BUSINESS_NAME,
+    url: entry.url,
+    averageRating: entry.averageRating,
+  }));
+
+  return { reviews, locations, errors, fetched: items.length };
 }
 
 /**
- * Pull reviews for every branch in BRANCH_MAPS_URLS. Returns null when unconfigured
- * so the caller can fall through to the next source.
+ * One actor run covering every branch.
  *
- * ponytail: one synchronous actor run per branch, capped at Apify's 300s sync limit.
- * A branch with more than ~2k reviews will time out on first backfill; switch to
- * POST /v2/acts/{id}/runs plus status polling if that happens.
+ * `startDate` is the cost lever. Apify bills per returned review, so a routine
+ * sync asks only for reviews newer than the last successful run instead of a
+ * fixed newest-N page that is almost entirely rows already stored. maxReviews
+ * stays as a ceiling against a bad date window, not as the primary limit.
  */
-export async function fetchApifyReviews(maxReviews = Number(process.env.APIFY_MAX_REVIEWS) || 50, onlyBranch?: string) {
+export async function fetchApifyReviews(options: {
+  startDate?: string | null;
+  maxReviews?: number;
+  onlyBranch?: string;
+} = {}): Promise<ApifyResult | null> {
   const token = process.env.APIFY_TOKEN;
-  const all = branchMapsUrls();
-  const branches = onlyBranch ? all.filter(([branch]) => branch.toLowerCase() === onlyBranch.toLowerCase()) : all;
-  if (!token || !branches.length) return null;
+  const all = branchPlaceIds();
+  if (!token || !all.length) return null;
 
-  // Two branches sharing a Maps URL means one listing scraped twice: dedupe by
-  // review id would collapse them and attribute every review to whichever branch
-  // ran last. Refuse rather than store confident nonsense.
-  const duplicate = duplicateUrl(all);
+  const duplicate = duplicatePlaceId(all);
   if (duplicate) {
-    return { reviews: [], locations: [], errors: [`BRANCH_MAPS_URLS points more than one branch at ${duplicate}. Each branch needs its own Google listing URL.`] };
+    return { reviews: [], locations: [], fetched: 0, errors: [`PLACE_IDS points more than one branch at ${duplicate}. Each branch needs its own place id.`] };
   }
 
-  const reviews: StoredReview[] = [];
-  const locations: StoredLocation[] = [];
-  const errors: string[] = [];
-
-  for (const [branch, mapsUrl] of branches) {
-    try {
-      const mapped = mapItems(branch, mapsUrl, await runActor(token, mapsUrl, maxReviews));
-      reviews.push(...mapped.reviews);
-      locations.push(mapped.location);
-    } catch (error) {
-      errors.push(`${branch}: ${error instanceof Error ? error.message : "unknown error"}`);
-    }
+  const branches = options.onlyBranch
+    ? all.filter(([branch]) => branch.toLowerCase() === options.onlyBranch!.toLowerCase())
+    : all;
+  if (!branches.length) {
+    return { reviews: [], locations: [], fetched: 0, errors: [`No branch named ${options.onlyBranch} in PLACE_IDS.`] };
   }
 
-  if (!reviews.length) return { reviews, locations, errors: errors.length ? errors : ["Apify returned no reviews."] };
-  return { reviews, locations, errors };
+  const input: Record<string, unknown> = {
+    placeIds: branches.map(([, placeId]) => placeId),
+    // reviewsStartDate is only honoured alongside the newest sort order.
+    reviewsSort: "newest",
+    reviewsOrigin: "google",
+    language: "en",
+    personalData: true,
+    maxReviews: options.maxReviews ?? Number(process.env.APIFY_MAX_REVIEWS) ?? 50,
+  };
+  if (options.startDate) input.reviewsStartDate = options.startDate;
+
+  const endpoint = `https://api.apify.com/v2/acts/${ACTOR}/run-sync-get-dataset-items?token=${encodeURIComponent(token)}&timeout=300`;
+  let items: ApifyItem[];
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`Apify ${response.status}: ${(await response.text()).slice(0, 200)}`);
+    items = await response.json() as ApifyItem[];
+  } catch (error) {
+    return { reviews: [], locations: [], fetched: 0, errors: [error instanceof Error ? error.message : "Apify run failed."] };
+  }
+
+  return mapItems(branches, items);
 }

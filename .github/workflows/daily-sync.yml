@@ -1,20 +1,30 @@
-name: Daily review sync
+name: Review sync
 
-# Pulls new reviews once a day. Railway cron would need a second service whose
-# only job is to exit after one curl; a scheduled workflow does the same for free.
+# This is only a tick. The server decides whether a paid run actually happens,
+# using SYNC_PAUSED, SYNC_MIN_INTERVAL_HOURS and APIFY_MONTHLY_REVIEW_BUDGET, so
+# pause/resume and frequency are Railway variables rather than edits to this file.
+# A skipped tick costs nothing: no Apify call is made.
 on:
   schedule:
-    - cron: "0 3 * * *" # 03:00 UTC daily
+    - cron: "0 3 * * *" # daily tick at 03:00 UTC
   workflow_dispatch:
     inputs:
       full:
-        description: "Backfill full review history instead of the newest page"
+        description: "Backfill full review history (ignores the date window)"
+        type: boolean
+        default: false
+      force:
+        description: "Ignore the minimum interval (still respects pause and budget)"
         type: boolean
         default: false
       branch:
-        description: "Limit to one branch (blank = all)"
+        description: "Limit to one branch name (blank = all)"
         type: string
         default: ""
+
+concurrency:
+  group: review-sync
+  cancel-in-progress: false
 
 jobs:
   sync:
@@ -26,6 +36,7 @@ jobs:
           APP_URL: ${{ vars.REVIEWLENS_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           FULL: ${{ inputs.full }}
+          FORCE: ${{ inputs.force }}
           BRANCH: ${{ inputs.branch }}
         run: |
           set -euo pipefail
@@ -33,25 +44,47 @@ jobs:
             echo "::error::CRON_SECRET repository secret is not set"
             exit 1
           fi
-          url="${APP_URL:-https://reviewlens-production-be04.up.railway.app}/api/sync"
-          query=""
-          [ "${FULL:-false}" = "true" ] && query="?full=1"
+          base="${APP_URL:-https://reviewlens-production-be04.up.railway.app}/api/sync"
+
+          params=""
+          add() { [ -z "$params" ] && params="?$1" || params="$params&$1"; }
+          [ "${FULL:-false}" = "true" ] && add "full=1"
+          [ "${FORCE:-false}" = "true" ] && add "force=1"
           if [ -n "${BRANCH:-}" ]; then
-            encoded=$(printf '%s' "$BRANCH" | jq -sRr @uri)
-            [ -z "$query" ] && query="?branch=$encoded" || query="$query&branch=$encoded"
+            add "branch=$(printf '%s' "$BRANCH" | jq -sRr @uri)"
           fi
 
           status=$(curl -sS --max-time 900 -o body.json -w '%{http_code}' \
-            -X POST -H "x-cron-secret: $CRON_SECRET" "$url$query")
+            -X POST -H "x-cron-secret: $CRON_SECRET" "$base$params")
 
           echo "HTTP $status"
-          jq '{source, syncedAt, reviews: (.reviews // [] | length), locations: (.locations // [] | length), errors, skipped, error}' body.json 2>/dev/null || cat body.json
+          jq '{source, window, fetched, newReviews, reviews: (.reviews // [] | length), usage, errors, skipped, error}' body.json 2>/dev/null || cat body.json
 
-          if [ "$status" != "200" ]; then
-            echo "::error::sync returned HTTP $status"
-            exit 1
-          fi
-          # A partial pull still stores data, but it must not pass silently.
-          if [ "$(jq '(.errors // []) | length' body.json)" != "0" ]; then
-            echo "::warning::sync completed with per-location errors"
-          fi
+          summary() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          summary "**HTTP $status**"
+          summary ""
+          summary '```json'
+          jq '{source, window, fetched, newReviews, usage, skipped, error}' body.json 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
+          summary '```'
+
+          case "$status" in
+            200)
+              fetched=$(jq -r '.fetched // 0' body.json)
+              new=$(jq -r '.newReviews // 0' body.json)
+              cost=$(jq -r '.usage.estimatedCostUsd // 0' body.json)
+              echo "::notice::synced - ${fetched} reviews billed, ${new} new, month to date \$${cost}"
+              if [ "$(jq '(.errors // []) | length' body.json)" != "0" ]; then
+                echo "::warning::completed with per-location errors"
+              fi
+              ;;
+            # Deliberate no-ops. These are the cost controls working, not failures,
+            # so they must not raise a failed-run notification every night.
+            423) echo "::notice::paused (SYNC_PAUSED=1) - no Apify call made" ;;
+            425) echo "::notice::$(jq -r '.skipped' body.json)" ;;
+            429) echo "::warning::$(jq -r '.skipped' body.json)" ;;
+            409) echo "::warning::$(jq -r '.skipped' body.json)" ;;
+            *)
+              echo "::error::sync returned HTTP $status"
+              exit 1
+              ;;
+          esac

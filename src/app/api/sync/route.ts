@@ -7,6 +7,8 @@ import { canReplace, mergeReviews, readWorkspace, writeWorkspace } from "@/lib/s
 import type { ReviewSource, StoredLocation, StoredReview } from "@/lib/store";
 import { sentimentFor, topicsFor } from "@/lib/review-classify";
 import { BUSINESS_NAME, branchName, formatDate, initialsFor, toneFor } from "@/lib/branches";
+import { checkGate, estimatedCost, recordRun, reviewsStartDate, writeLedger } from "@/lib/sync-budget";
+import type { UsageLedger } from "@/lib/sync-budget";
 import { fetchApifyReviews } from "@/lib/apify";
 import { fetchPlacesReviews } from "@/lib/places";
 import { demoData } from "@/lib/demo";
@@ -28,14 +30,18 @@ function mergeLocations(existing: StoredLocation[], incoming: StoredLocation[]) 
   return [...byName.values()];
 }
 
-/** Merges into stored data, refusing to let a weaker source overwrite a stronger one. */
+/**
+ * Merges into stored data, refusing to let a weaker source overwrite a stronger
+ * one. Returns the body and status rather than a response so a caller can attach
+ * usage figures without re-parsing its own response.
+ */
 function persist(source: ReviewSource, reviews: StoredReview[], locations: StoredLocation[], errors: string[] = []) {
   const stored = readWorkspace();
   if (!canReplace(source, stored.source, stored.reviews.length)) {
-    return NextResponse.json(
-      { ...stored, skipped: `Kept existing ${stored.source} data - refusing to overwrite it with ${source}.` },
-      { status: 409 },
-    );
+    return {
+      status: 409,
+      body: { ...stored, skipped: `Kept existing ${stored.source} data - refusing to overwrite it with ${source}.` },
+    };
   }
   const sameSource = stored.source === source;
   const payload = {
@@ -46,7 +52,20 @@ function persist(source: ReviewSource, reviews: StoredReview[], locations: Store
     errors,
   };
   writeWorkspace(payload);
-  return NextResponse.json(payload);
+  return { status: 200, body: payload };
+}
+
+/** Ledger figures worth returning to a caller: what this month has cost so far. */
+function usageSummary(ledger: UsageLedger) {
+  const budget = Number(process.env.APIFY_MONTHLY_REVIEW_BUDGET) || 20000;
+  return {
+    month: ledger.month,
+    reviewsFetched: ledger.reviewsFetched,
+    budget,
+    estimatedCostUsd: estimatedCost(ledger.reviewsFetched),
+    runs: ledger.runs,
+    lastSuccessAt: ledger.lastSuccessAt,
+  };
 }
 
 async function accessTokenFor(session: { accessToken: string; refreshToken?: string; expiresAt: number }) {
@@ -165,21 +184,64 @@ export async function POST(request: Request) {
   if (session) {
     try {
       const result = await fetchBusinessProfile(await accessTokenFor(session));
-      if (result.reviews.length) return persist("business-profile", result.reviews, result.locations, result.errors);
+      if (result.reviews.length) {
+        const { status, body } = persist("business-profile", result.reviews, result.locations, result.errors);
+        return NextResponse.json(body, { status });
+      }
       return NextResponse.json({ error: result.errors.join(" ") || "Business Profile returned no reviews." }, { status: 502 });
     } catch (error) {
       return NextResponse.json({ error: error instanceof Error ? error.message : "Business Profile sync failed." }, { status: 502 });
     }
   }
 
-  const apify = await fetchApifyReviews(full ? Number(process.env.APIFY_BACKFILL_MAX) || 5000 : undefined, branch);
-  if (apify?.reviews.length) return persist("apify", apify.reviews, apify.locations, apify.errors);
+  // Apify bills per returned review, so every paid run passes the gate first:
+  // paused, monthly budget, and minimum interval. force covers a backfill or a
+  // deliberate "sync now", and still respects paused and budget.
+  // Apify bills per returned review, so every paid run passes the gate first:
+  // paused, monthly budget, then minimum interval. force covers a backfill or a
+  // deliberate "sync now" and still respects paused and budget.
+  const gate = checkGate({ force: full || params.get("force") === "1" });
+  if (!gate.allowed) {
+    return NextResponse.json(
+      { ...readWorkspace(), skipped: gate.reason, usage: usageSummary(gate.ledger) },
+      { status: gate.status },
+    );
+  }
+
+  const startDate = full ? null : reviewsStartDate(gate.ledger);
+  const window = startDate ? `reviews since ${startDate}` : "full history";
+  const apify = await fetchApifyReviews({
+    startDate,
+    maxReviews: full ? Number(process.env.APIFY_BACKFILL_MAX) || 5000 : undefined,
+    onlyBranch: branch,
+  });
+
+  if (apify) {
+    const before = readWorkspace();
+    const known = new Set(before.source === "apify" ? before.reviews.map((review) => review.id) : []);
+    const newReviews = apify.reviews.filter((review) => !known.has(review.id)).length;
+    const ledger = recordRun(gate.ledger, apify.fetched, newReviews);
+    writeLedger(ledger);
+    const usage = usageSummary(ledger);
+
+    if (apify.errors.length && !apify.reviews.length) {
+      return NextResponse.json({ error: apify.errors.join(" "), window, usage }, { status: 502 });
+    }
+    if (!apify.reviews.length) {
+      // Nothing new in the window is the expected steady state, not a failure.
+      return NextResponse.json({ ...before, window, fetched: 0, newReviews: 0, usage });
+    }
+    const { status, body } = persist("apify", apify.reviews, apify.locations, apify.errors);
+    return NextResponse.json({ ...body, window, fetched: apify.fetched, newReviews, usage }, { status });
+  }
 
   const places = await fetchPlacesReviews();
-  if (places?.reviews.length) return persist("places", places.reviews, places.locations);
-
-  if (apify?.errors.length) return NextResponse.json({ error: apify.errors.join(" ") }, { status: 502 });
+  if (places?.reviews.length) {
+    const { status, body } = persist("places", places.reviews, places.locations);
+    return NextResponse.json(body, { status });
+  }
 
   const demo = demoData();
-  return persist("demo", demo.reviews, demo.locations);
+  const { status, body } = persist("demo", demo.reviews, demo.locations);
+  return NextResponse.json(body, { status });
 }

@@ -1,12 +1,19 @@
 // Run: npm run check
-// Covers the logic that silently loses data if it breaks: source precedence,
-// review de-duplication, and Apify payload mapping.
+// Covers the logic that silently loses data or silently spends money: source
+// precedence, review de-duplication, sentiment, Apify mapping, and the budget gate.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { canReplace, mergeReviews, sourceRank } from "../src/lib/store";
 import type { StoredReview } from "../src/lib/store";
-import { branchMapsUrls, branchName, formatDate, initialsFor, toneFor } from "../src/lib/branches";
-import { duplicateUrl, mapItems } from "../src/lib/apify";
+import { branchName, branchPlaceIds, duplicatePlaceId, formatDate, initialsFor, toneFor } from "../src/lib/branches";
+import { mapItems } from "../src/lib/apify";
 import { sentimentFor } from "../src/lib/review-classify";
+import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
+
+const OXFORD = "ChIJk12yPTwbdkgRg8YQ9H7woZI";
+const LIVERPOOL = "ChIJL_vaIvAhe0gR5N51fKgXSYE";
 
 const review = (id: string, dateISO: string, text = "Great studio, very clean."): StoredReview => ({
   id,
@@ -62,10 +69,15 @@ assert.equal(initialsFor(""), "GB", "blank author must not crash the avatar");
 assert.equal(formatDate(undefined), "Recently");
 assert.equal(formatDate("not-a-date"), "Recently", "a bad date must not render Invalid Date");
 
-process.env.BRANCH_MAPS_URLS = "{not json";
-assert.deepEqual(branchMapsUrls(), [], "malformed config must degrade, not throw");
-process.env.BRANCH_MAPS_URLS = JSON.stringify({ Liverpool: "https://maps.google.com/?cid=1", Trafford: "" });
-assert.deepEqual(branchMapsUrls(), [["Liverpool", "https://maps.google.com/?cid=1"]], "blank URLs are dropped");
+process.env.PLACE_IDS = "{not json";
+assert.deepEqual(branchPlaceIds(), [], "malformed config must degrade, not throw");
+process.env.PLACE_IDS = JSON.stringify({ Liverpool: LIVERPOOL, Trafford: "" });
+assert.deepEqual(branchPlaceIds(), [["Liverpool", LIVERPOOL]], "blank place ids are dropped");
+
+// Every studio sits inside a John Lewis store, so pointing two branches at one
+// listing is an easy mistake. It must fail loudly, not mislabel reviews.
+assert.equal(duplicatePlaceId([["Liverpool", LIVERPOOL], ["Trafford", OXFORD]]), null);
+assert.equal(duplicatePlaceId([["Liverpool", LIVERPOOL], ["Trafford", LIVERPOOL]]), LIVERPOOL);
 
 // --- sentiment ---------------------------------------------------------------
 // Real Tish Lyon reviews that the old keyword-only classifier called Neutral.
@@ -73,53 +85,123 @@ assert.equal(sentimentFor("I felt so calm throughout. The piercing itself wasn't
 assert.equal(sentimentFor("She explained everything clearly and never made us feel rushed, which really helped me stay calm.", 5), "Positive");
 assert.equal(sentimentFor("They show you the most expensive jewellery first. That aside, it was in no way a bad experience.", 5), "Positive");
 
-// Low ratings stay negative whatever the wording.
 assert.equal(sentimentFor("Lovely staff and a beautiful clean studio.", 1), "Negative");
 assert.equal(sentimentFor("Lovely staff and a beautiful clean studio.", 2), "Negative");
-
-// 4 stars is a good review unless the body is all complaint.
 assert.equal(sentimentFor("Rude and slow, waited far too long.", 4), "Neutral");
 assert.equal(sentimentFor("Great piercer, though I waited a while.", 4), "Positive");
-
-// 3 stars has no verdict of its own, so the text decides.
 assert.equal(sentimentFor("Rude and slow, waited far too long.", 3), "Negative");
 assert.equal(sentimentFor("Lovely and professional but I waited ages.", 3), "Neutral");
 assert.equal(sentimentFor("Lovely and professional throughout.", 3), "Positive");
 assert.equal(sentimentFor("I had a piercing done here.", 3), "Neutral");
 
-// --- duplicate branch URLs ---------------------------------------------------
-// Every Tish Lyon studio sits inside a John Lewis store, so it is easy to point
-// several branches at one listing. That must fail loudly, not mislabel reviews.
-assert.equal(duplicateUrl([["Liverpool", "https://maps.app.goo.gl/a"], ["Trafford", "https://maps.app.goo.gl/b"]]), null);
-assert.equal(duplicateUrl([["Liverpool", "https://maps.app.goo.gl/a"], ["Trafford", "https://maps.app.goo.gl/a"]]), "https://maps.app.goo.gl/a");
-assert.equal(duplicateUrl([["Liverpool", "https://maps.app.goo.gl/a"], ["Trafford", "https://Maps.App.Goo.gl/a/"]]), "https://Maps.App.Goo.gl/a/", "case and trailing slash must not hide a duplicate");
-
 // --- apify mapping -----------------------------------------------------------
-const mapped = mapItems("Liverpool", "https://maps.google.com/?cid=1", [
-  { reviewId: "a1", name: "Ada Lovelace", text: "Spotless studio and the artist was lovely.", stars: 5, publishedAtDate: "2026-05-01T00:00:00Z", title: "Tish Lyon Liverpool", totalScore: 4.8, reviewsCount: 812 },
-  { reviewId: "a2", name: "No Text", text: "   ", stars: 4, publishedAtDate: "2026-05-02T00:00:00Z" },
+// One run covers every branch, so attribution is by place id, not by call order.
+const branches: Array<[string, string]> = [["Oxford Street", OXFORD], ["Liverpool", LIVERPOOL]];
+const mapped = mapItems(branches, [
+  { reviewId: "a1", name: "Ada Lovelace", text: "Spotless studio and the artist was lovely.", stars: 5, publishedAtDate: "2026-05-01T00:00:00Z", placeId: OXFORD, title: "Tish Lyon Luxury Piercing & Jewellery Studio", totalScore: 4.7, reviewsCount: 168, url: "https://maps.google.com/?cid=1" },
+  { reviewId: "b1", reviewerName: "Grace Hopper", text: "Booked again already.", stars: 5, publishedAtDate: "2026-05-03T00:00:00Z", placeId: LIVERPOOL, totalScore: 5, reviewsCount: 142 },
+  { reviewId: "a2", name: "No Text", text: "   ", stars: 4, publishedAtDate: "2026-05-02T00:00:00Z", placeId: OXFORD },
+  { reviewId: "z9", name: "Wrong Place", text: "Different business entirely.", stars: 1, publishedAtDate: "2026-05-04T00:00:00Z", placeId: "ChIJunconfigured0000000000" },
 ]);
-assert.equal(mapped.reviews.length, 1, "empty review bodies are skipped");
-assert.equal(mapped.reviews[0].studio, "Liverpool");
-assert.equal(mapped.reviews[0].initials, "AL");
-assert.equal(mapped.location.count, 812, "location count comes from reviewsCount, not the page size");
-assert.equal(mapped.location.averageRating, 4.8);
-assert.equal(mapped.location.tone, "blue");
 
-// An actor version that renames the reviewer field must still map.
-const renamed = mapItems("Trafford", "https://maps.google.com/?cid=2", [
-  { reviewId: "b1", reviewerName: "Grace Hopper", text: "Booked again already.", stars: 5, publishedAtDate: "2026-05-03T00:00:00Z" },
-]);
-assert.equal(renamed.reviews[0].author, "Grace Hopper");
-assert.equal(renamed.reviews[0].studio, "Trafford", "falls back to the configured branch when the actor omits a title");
+assert.equal(mapped.fetched, 4, "fetched counts every billed row, including ones we drop");
+assert.equal(mapped.reviews.length, 2, "blank bodies and unconfigured places are dropped");
+assert.equal(mapped.reviews.find((entry) => entry.id === "a1")?.studio, "Oxford Street", "attribution follows placeId");
+assert.equal(mapped.reviews.find((entry) => entry.id === "b1")?.studio, "Liverpool");
+assert.equal(mapped.reviews.find((entry) => entry.id === "b1")?.author, "Grace Hopper", "reviewerName is honoured when name is absent");
+assert.equal(mapped.reviews.find((entry) => entry.id === "a1")?.initials, "AL");
+assert.equal(mapped.errors.length, 1, "an unconfigured place id is reported, not silently ignored");
+assert.match(mapped.errors[0], /unconfigured place ids/);
+
+const oxford = mapped.locations.find((entry) => entry.name === "Oxford Street");
+assert.equal(oxford?.count, 168, "location count comes from reviewsCount, not the page size");
+assert.equal(oxford?.averageRating, 4.7);
+assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone, "blue");
+
+// --- budget gate -------------------------------------------------------------
+// Apify bills per returned review, so this is the money path.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-budget-"));
+  process.env.DATA_DIR = dir;
+  delete process.env.SYNC_PAUSED;
+  delete process.env.APIFY_MONTHLY_REVIEW_BUDGET;
+  delete process.env.SYNC_MIN_INTERVAL_HOURS;
+  delete process.env.SYNC_OVERLAP_HOURS;
+
+  const now = new Date("2026-08-27T09:00:00Z");
+  assert.equal(monthKey(now), "2026-08");
+  assert.equal(estimatedCost(1000), 0.4, "default cost is $0.40 per 1k reviews");
+  assert.equal(estimatedCost(477), 0.1908, "the whole Tish Lyon backfill is about 19 cents");
+
+  // No ledger yet: a first run is allowed and pulls full history.
+  let gate = checkGate({ now });
+  assert.equal(gate.allowed, true, "a first run is never blocked");
+  assert.equal(reviewsStartDate(gate.ledger, now), null, "no previous success means no lower bound");
+
+  // After a success the window starts before that success, so a review posted
+  // mid-run or indexed late by Google is not missed.
+  const ledger = recordRun(emptyLedger(now), 477, 477, now);
+  assert.equal(ledger.reviewsFetched, 477);
+  assert.equal(ledger.runs, 1);
+  assert.equal(ledger.lastSuccessAt, now.toISOString());
+  assert.equal(reviewsStartDate(ledger, now), "2026-08-25", "default 48h overlap");
+  process.env.SYNC_OVERLAP_HOURS = "24";
+  assert.equal(reviewsStartDate(ledger, now), "2026-08-26", "overlap is configurable");
+  delete process.env.SYNC_OVERLAP_HOURS;
+
+  // A run that returned nothing must not advance the window, or a gap opens.
+  const barren = recordRun(ledger, 0, 0, new Date("2026-08-28T09:00:00Z"));
+  assert.equal(barren.lastSuccessAt, ledger.lastSuccessAt, "an empty run must not move lastSuccessAt");
+  assert.equal(barren.lastRunAt, "2026-08-28T09:00:00.000Z", "but it still counts as an attempt");
+
+  // Minimum interval defaults to weekly, so a run a day later is refused.
+  writeLedger(ledger);
+  gate = checkGate({ now: new Date("2026-08-28T09:00:00Z") });
+  assert.equal(gate.allowed, false, "default SYNC_MIN_INTERVAL_HOURS is 168 (weekly)");
+  if (!gate.allowed) {
+    assert.equal(gate.status, 425);
+    assert.match(gate.reason, /SYNC_MIN_INTERVAL_HOURS is 168/);
+  }
+
+  assert.equal(checkGate({ now: new Date("2026-09-03T09:00:00Z") }).allowed, true, "a week later it runs");
+
+  process.env.SYNC_MIN_INTERVAL_HOURS = "24";
+  assert.equal(checkGate({ now: new Date("2026-08-28T09:00:00Z") }).allowed, true, "interval is configurable");
+  process.env.SYNC_MIN_INTERVAL_HOURS = "168";
+  assert.equal(checkGate({ now: new Date("2026-08-28T09:00:00Z"), force: true }).allowed, true, "force bypasses the interval");
+
+  // Pause is the kill switch: force must not defeat it.
+  process.env.SYNC_PAUSED = "1";
+  const paused = checkGate({ now, force: true });
+  assert.equal(paused.allowed, false, "SYNC_PAUSED must not be bypassable by force");
+  if (!paused.allowed) assert.equal(paused.status, 423);
+  delete process.env.SYNC_PAUSED;
+
+  // Nor must force defeat the monthly budget.
+  process.env.APIFY_MONTHLY_REVIEW_BUDGET = "100";
+  const broke = checkGate({ now, force: true });
+  assert.equal(broke.allowed, false, "the monthly budget must not be bypassable by force");
+  if (!broke.allowed) assert.equal(broke.status, 429);
+  process.env.APIFY_MONTHLY_REVIEW_BUDGET = "20000";
+  assert.equal(checkGate({ now, force: true }).allowed, true);
+
+  // Month rollover zeroes spend but keeps the window, or the next run would
+  // refetch the whole history and bill for all of it.
+  const next = readLedger(new Date("2026-09-01T00:00:00Z"));
+  assert.equal(next.month, "2026-09");
+  assert.equal(next.reviewsFetched, 0, "spend counters reset");
+  assert.equal(next.lastSuccessAt, ledger.lastSuccessAt, "the date window survives rollover");
+  assert.notEqual(reviewsStartDate(next, new Date("2026-09-01T00:00:00Z")), null, "so it stays incremental");
+
+  delete process.env.SYNC_MIN_INTERVAL_HOURS;
+  delete process.env.APIFY_MONTHLY_REVIEW_BUDGET;
+  fs.rmSync(dir, { recursive: true, force: true });
+}
 
 // --- admin accounts ----------------------------------------------------------
 // ADMIN_PASSWORD must be authoritative. Seeding alone would leave a compromised
 // hash in place on a persistent volume after the env var was rotated.
 {
-  const fs = await import("node:fs");
-  const os = await import("node:os");
-  const path = await import("node:path");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-admin-"));
   process.env.DATA_DIR = dir;
   process.env.ADMIN_EMAILS = "hemant@wbj.team,admin@tishlyon.com";

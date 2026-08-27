@@ -31,14 +31,29 @@ export function formatDate(iso?: string) {
   return parsed.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 }
 
-/** Branch name -> Google Maps URL, from BRANCH_MAPS_URLS as JSON. */
-export function branchMapsUrls(): Array<[string, string]> {
-  const raw = process.env.BRANCH_MAPS_URLS;
+/**
+ * Branch name -> Google place id, from PLACE_IDS as JSON. Place ids are the
+ * canonical identifier: both the Places fallback and the Apify actor take them
+ * directly, so no Maps URL resolution is needed anywhere.
+ */
+export function branchPlaceIds(): Array<[string, string]> {
+  const raw = process.env.PLACE_IDS;
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as Record<string, string>;
-    return Object.entries(parsed).filter(([branch, url]) => branch && url);
+    return Object.entries(parsed).filter(([branch, placeId]) => branch && placeId);
   } catch {
     return [];
   }
+}
+
+/** Returns the first place id claimed by more than one branch, or null. */
+export function duplicatePlaceId(branches: Array<[string, string]>) {
+  const seen = new Set<string>();
+  for (const [, placeId] of branches) {
+    const normalized = placeId.trim();
+    if (seen.has(normalized)) return placeId;
+    seen.add(normalized);
+  }
+  return null;
 }
