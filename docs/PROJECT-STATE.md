@@ -1,0 +1,83 @@
+# ReviewLens — project state
+
+Current as of **v0.1.0**, 28 August 2026. Read this before changing anything;
+it records decisions whose reasoning is not visible in the code.
+
+## What it is
+
+Internal review dashboard for **Tish Lyon**, a five-branch piercing studio.
+Live at `reviewlens-production-be04.up.railway.app`, deployed from `main` on
+Railway. Next.js 16, plain CSS, no UI framework. Data is JSON files on a Railway
+volume at `/data` — no database.
+
+Five branches, all inside John Lewis stores, each with its own verified Google
+Business Profile: Oxford Street, Liverpool, Bluewater, Trafford, Edinburgh.
+479 reviews at last full sync.
+
+## Review sources, in precedence order
+
+`business-profile` > `apify` > `places` > `demo`. A sync may never overwrite
+stored data with a weaker source.
+
+- **business-profile** — Google Business Profile API v4. Blocked on a manual
+  Google allowlist approval, case `3-6784000041785`, submitted 27 Aug 2026.
+  When it clears it outranks Apify and takes over with no config change.
+- **apify** — `compass~google-maps-reviews-scraper`. What is actually running.
+  Needs no Google approval. Bills per review returned.
+- **places** — Google Places API. Hard cap of 5 reviews per location, no
+  pagination. Preview fallback only.
+- **demo** — fabricated fixtures. Only reachable when nothing else is
+  configured, and guarded so it cannot overwrite real data.
+
+## Decisions that are not obvious from the code
+
+- **Syncs are incremental.** A routine sync asks Apify only for reviews newer
+  than the last successful run, minus a 48h overlap. Apify bills per row
+  returned, so asking for the full history every time was the entire cost
+  problem. `sync-usage.json` on the volume holds `lastSuccessAt`; **lose that
+  file and every sync refetches all 479 reviews and bills for them**.
+- **Cost gates are server side**, not in the client, so they apply to the
+  scheduled job, a dashboard click and a stray request alike: `SYNC_PAUSED`,
+  `APIFY_MONTHLY_REVIEW_BUDGET`, `SYNC_MIN_INTERVAL_HOURS` (default 168).
+- **The cron ticks daily but the server decides.** A refused tick makes no
+  Apify call and costs nothing. Frequency is a Railway variable, not a workflow
+  edit.
+- **All dates resolve in Europe/London** (`src/lib/time.ts`). Users are all in
+  the UK and review timestamps are stored as UTC. Formatting happens both on the
+  server (Railway runs UTC) and in the browser, so without an explicit zone the
+  two disagreed by a day either side of midnight under BST.
+- **Media queries must stay last in `globals.css`.** Its selectors share
+  specificity with the base rules, so a media query placed above them silently
+  loses. This has caused two separate layout bugs.
+- **Sentiment trusts the star rating over the text** where a rating exists; the
+  word lists only decide 3-star and unrated reviews. Negation is handled with a
+  four-token window.
+- **`ADMIN_PASSWORD` is authoritative** for every address in `ADMIN_EMAILS` and
+  rotates them all at once. There is no per-admin password.
+- **No self-service password reset.** The domain's mail is Microsoft 365, which
+  has retired SMTP basic auth; the remaining routes need Graph OAuth or DNS
+  changes on the live business domain. Judged not worth it at five staff. Admins
+  reset member passwords from Settings.
+
+## Verification
+
+`npx tsc --noEmit` · `npx eslint src scripts` · `npm run check` · `npm run build`.
+`npm run check` is a plain assert script, no framework. It pins the money and
+data-loss paths: source precedence, review merge, the budget gate matrix,
+UK/DST date boundaries, sentiment regressions taken from real reviews, and admin
+password rotation.
+
+## Open items
+
+1. **Google case `3-6784000041785`.** When approved: enable the v4 API, add the
+   three `GOOGLE_*` variables, publish the OAuth consent screen, connect in
+   Settings. Then `APIFY_TOKEN` can be dropped.
+2. **Railway plan.** Was on trial credit. If it lapses the service stops and the
+   volume goes with it, taking reviews and logins.
+3. **Known gaps.** No forgot-password hint on the login page; no self-service
+   password change; the reward shortlist persists per browser rather than being
+   shared, so it is invisible to other users.
+
+## History
+
+`docs/PROMPT-HISTORY.md` — every instruction from the build, verbatim, in order.
