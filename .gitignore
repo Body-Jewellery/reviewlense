@@ -43,3 +43,7 @@ next-env.d.ts
 
 # runtime data (reviews, users, usage ledger)
 /.data/
+
+# generated documents and Office lock files
+*.docx
+~$*
