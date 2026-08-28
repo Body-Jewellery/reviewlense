@@ -130,7 +130,7 @@ button { cursor: pointer; }
 .rank-bars .topic-bar em { background: var(--coral); }
 .rank-bars .topic-bar.active { background: #f5e7e2; }
 /* Every artist is listed rather than capped, so the list scrolls in place. */
-.rank-bars { max-height: 300px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.rank-bars { max-height: 300px; overflow-y: auto; overflow-x: visible; padding-right: 4px; scrollbar-width: thin; }
 .rank-bars::-webkit-scrollbar { width: 6px; }
 .rank-bars::-webkit-scrollbar-thumb { background: #d3dbd2; border-radius: 3px; }
 .dark-mode .rank-bars::-webkit-scrollbar-thumb { background: #3a4a42; }
@@ -145,12 +145,12 @@ button { cursor: pointer; }
 /* Custom range: native date inputs, no picker dependency. */
 .custom-range { display: flex; gap: 8px; margin: 8px 0 2px; }
 .custom-range label { flex: 1; min-width: 0; display: grid; gap: 3px; color: #8a958e; font: 9px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .4px; }
-.custom-range input { width: 100%; min-width: 0; padding: 5px 6px; border: 1px solid var(--line); border-radius: 5px; background: white; color: var(--ink); font: 10px 'DM Mono', monospace; }
-.custom-range input:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
+
+
 .dark-mode .custom-range label { color: #a1ada5; }
-.dark-mode .custom-range input { background: #18211e; border-color: #3a4a42; color: var(--ink); }
-/* The native calendar glyph is near-black and vanishes on the dark surface. */
-.dark-mode .custom-range input::-webkit-calendar-picker-indicator { filter: invert(1) opacity(.7); }
+
+
+
 
 /* Rating breakdown: five clickable rows in the space of one metric figure. */
 .rating-card { display: flex; flex-direction: column; }
@@ -213,6 +213,42 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .artist-list::-webkit-scrollbar-thumb { background: #d3dbd2; border-radius: 3px; }
 .dark-mode .artist-list::-webkit-scrollbar-thumb { background: #3a4a42; }
 
+/* Custom calendar. The native <input type="date"> popup is drawn by the browser
+   outside the page and cannot be themed at all, so the field and its panel are
+   ours. */
+.date-field { position: relative; flex: 1; min-width: 0; display: grid; gap: 3px; }
+.date-field-label { color: #8a958e; font: 9px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .4px; }
+.date-trigger { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--ink); font: 10px 'DM Mono', monospace; cursor: pointer; transition: border-color .15s, background .15s; }
+.date-trigger:hover, .date-trigger.open { border-color: var(--coral); }
+.date-trigger svg { flex-shrink: 0; color: #9aa49d; }
+.date-trigger:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
+
+.date-field:last-child .calendar { left: auto; right: 0; }
+.calendar { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; width: 232px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: white; box-shadow: 0 14px 40px #16221f26; }
+.calendar-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.calendar-head b { font: 600 12px Fraunces, serif; }
+.calendar-head button { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: #7d8a82; font-size: 15px; line-height: 1; cursor: pointer; }
+.calendar-head button:hover { background: #e9eee8; color: var(--ink); }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.calendar-weekday { display: grid; place-items: center; height: 22px; color: #a0aaa4; font: 9px 'DM Mono', monospace; text-transform: uppercase; }
+.calendar-day { height: 27px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: 10px 'DM Mono', monospace; cursor: pointer; transition: background .12s, color .12s; }
+.calendar-day:hover:not(:disabled) { background: #e9eee8; }
+.calendar-day:disabled { color: #c8d0c9; cursor: not-allowed; }
+/* Today is outlined, the selection is filled: the two must never be confusable. */
+.calendar-day.today { box-shadow: inset 0 0 0 1px var(--coral); color: var(--coral); }
+.calendar-day.selected { background: var(--coral); color: white; font-weight: 700; box-shadow: none; }
+.calendar-day:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
+.calendar-foot { display: flex; justify-content: space-between; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+.calendar-foot button { border: 0; background: transparent; color: var(--coral); font: 600 10px 'DM Mono', monospace; cursor: pointer; }
+.calendar-foot button:hover { text-decoration: underline; }
+
+.dark-mode .date-trigger { background: #18211e; border-color: #3a4a42; }
+.dark-mode .calendar { background: #202a26; border-color: #3a4a42; box-shadow: 0 14px 40px #0009; }
+.dark-mode .calendar-head button:hover, .dark-mode .calendar-day:hover:not(:disabled) { background: #2f3e37; }
+.dark-mode .calendar-day { color: var(--ink); }
+.dark-mode .calendar-day:disabled { color: #46554d; }
+.dark-mode .calendar-weekday { color: #7d8a82; }
+
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }
@@ -226,4 +262,9 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
   .settings-action, .see-more, .text-button, .topic-add, .signout, .cancel-button { min-height: 44px; }
   .pagination button { width: 44px; }
   .window-option { min-height: 32px; }
+  .calendar { width: min(280px, calc(100vw - 40px)); }
+  .calendar-day { height: 38px; }
+  .calendar-head button { width: 38px; height: 38px; }
+  .calendar-foot button, .date-trigger { min-height: 40px; }
+  .custom-range { gap: 10px; }
 }
