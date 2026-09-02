@@ -47,3 +47,4 @@ next-env.d.ts
 # generated documents and Office lock files
 *.docx
 ~$*
+ReviewLens-prompts.txt
