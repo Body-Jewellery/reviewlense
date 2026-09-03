@@ -362,6 +362,21 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [scopeFor, setScopeFor] = useState("");
   /** Why the roster is absent, so the modal can say so instead of not rendering. */
   const [showRareNames, setShowRareNames] = useState(false);
+  /** Sends the capitalisation guard for one artist. */
+  async function setCapitalGuard(artist: string, on: boolean) {
+    const response = await fetch(`/api/admin/artists${showRareNames ? "?min=1" : ""}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "capital", name: artist, on }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { setToast(data.error || "Could not change the matching rule."); return; }
+    setRoster(data);
+    void loadData();
+    setToast(on
+      ? `${artist} now only counts when written with a capital.`
+      : `${artist} now counts however it is written.`);
+  }
   const [rosterError, setRosterError] = useState("");
   const [reseeding, setReseeding] = useState(false);
   const [roster, setRoster] = useState<{
@@ -379,6 +394,8 @@ export default function Dashboard({ user }: { user: AppUser }) {
     distinct: Array<{ a: string; b: string; key: string }>;
     /** Roster terms that occur in no stored review, so they can never match. */
     unevidencedTerms: Array<{ term: string; artist: string; kind: "name" | "alias" }>;
+    /** Names that are also ordinary words, with the counts to judge them by. */
+    ambiguous: Array<{ artist: string; lower: number; capitalised: number; requireCapital: boolean }>;
   } | null>(null);
   const [members, setMembers] = useState<{ email: string; role: string }[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -1404,6 +1421,26 @@ function describeRosterAction(action: string, name: string, into?: string) {
                   <div>
                     <b>{artist.name}</b>
                     <small>{artist.aliases.length ? `also matches ${artist.aliases.join(", ")}` : "no other spellings"}</small>
+                    {(() => {
+                        // Only shown for names that are also ordinary English
+                        // words, and only with the evidence attached - how often
+                        // the word actually appears each way in these reviews.
+                        const hint = roster.ambiguous?.find((a) => a.artist === artist.name);
+                        if (!hint) return null;
+                        return (
+                          <small className={hint.lower > hint.capitalised ? "capital-hint risky" : "capital-hint"}>
+                            &ldquo;{artist.name.toLowerCase()}&rdquo; is also an ordinary word:{" "}
+                            {hint.lower} lower-case, {hint.capitalised} capitalised in your reviews.{" "}
+                            <button
+                              type="button"
+                              className="evidence-toggle"
+                              onClick={() => setCapitalGuard(artist.name, !hint.requireCapital)}
+                            >
+                              {hint.requireCapital ? "count it however it is written" : "only count it with a capital"}
+                            </button>
+                          </small>
+                        );
+                      })()}
                     <button
                       className="evidence-toggle"
                       onClick={() => setScopeFor(scopeFor === artist.name ? "" : artist.name)}

@@ -361,7 +361,15 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
 
   // Ambiguous names need a capital; unambiguous ones do not.
   assert.deepEqual(one("Jade was fantastic"), ["Jade"]);
-  assert.deepEqual(one("the jade coloured stud was pretty"), [], "lower-case ordinary word is not the artist Jade");
+  // This used to assert []. The rule changed on the owner's instruction, and the
+  // measurement backed it: "jade" never occurs lower-case in the 465 real
+  // reviews, while the same blanket rule was costing Boo 2 of her 20 real
+  // mentions. So the ordinary word now matches - and the remedy is the
+  // per-artist guard below, offered by the UI with the counts attached.
+  assert.deepEqual(one("the jade coloured stud was pretty"), ["Jade"], "case no longer decides, by design");
+  const jadeGuarded = { ...R, artists: R.artists.map((a) => (a.name === "Jade" ? { ...a, requireCapital: true } : a)) };
+  assert.deepEqual(matchArtists("the jade coloured stud was pretty", jadeGuarded), [], "and the guard restores the old behaviour for one name");
+  assert.deepEqual(matchArtists("Jade was fantastic", jadeGuarded), ["Jade"], "without losing the real mentions");
 
   // Multi-artist reviews keep both.
   assert.deepEqual(one("Gemma pierced me and Shannon sorted the jewellery").sort(), ["Gemma", "Shannon"]);
@@ -499,10 +507,18 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
 {
   // A roster entry typed in lower case could never match, because the
   // capitalisation check was applied to the owner's spelling, not the review's.
+  // That fix still matters, and is what the first and last assertions pin.
   const lower = { artists: [{ name: "rose", aliases: [], studios: [] }], blocked: [], distinctPairs: [], updatedAt: null };
-  assert.deepEqual(matchArtists("Rose was lovely", lower), ["rose"], "an ambiguous name matches however the owner typed it");
-  assert.deepEqual(matchArtists("the prices rose sharply", lower), [], "and still requires a capital in the review");
+  assert.deepEqual(matchArtists("Rose was lovely", lower), ["rose"], "the name matches however the owner typed it");
   assert.deepEqual(matchArtists("ROSE was lovely", lower), ["rose"], "including all caps");
+  // The middle assertion used to expect []. Case no longer decides on its own -
+  // the owner's instruction, and the measurement agreed: no ordinary-word name
+  // on the real roster occurs lower-case, while the blanket rule was silently
+  // costing Boo 2 of her 20 mentions. The guard is now per artist.
+  assert.deepEqual(matchArtists("the prices rose sharply", lower), ["rose"], "an ordinary word matches by default");
+  const guardedRose = { ...lower, artists: [{ name: "rose", aliases: [], studios: [], requireCapital: true }] };
+  assert.deepEqual(matchArtists("the prices rose sharply", guardedRose), [], "and the per-artist guard excludes it");
+  assert.deepEqual(matchArtists("Rose was lovely", guardedRose), ["rose"], "while still matching the real mention");
 }
 
 {
@@ -1027,6 +1043,60 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
     [pairKey("Holly", "Molly")],
     "merge-seed carries the verdict across",
   );
+}
+
+// ---------------------------------------------------------------------------
+// Case-insensitive name matching. The owner's call, and the measurement agreed:
+// the old blanket "ordinary-word names need a capital" rule cost Boo 2 of her
+// 20 mentions and earned nothing on Jade, Holly or Brook.
+// ---------------------------------------------------------------------------
+
+{
+  // R is scoped to an earlier block, so this one takes its own reference.
+  const R = DEFAULT_ROSTER;
+  const one = (text: string, roster: typeof R = R) => matchArtists(text, roster);
+
+  // Both real Trafford reviews that used to attribute to nobody.
+  assert.deepEqual(one("Had my ear pierced today with a great pierces called boo."), ["Boo"], "lower case still names the artist");
+  assert.deepEqual(one("Thank you boo"), ["Boo"], "and so does a sign-off");
+  assert.deepEqual(one("BOO was amazing"), ["Boo"], "as does all caps");
+  assert.deepEqual(one("Boo was amazing"), ["Boo"]);
+
+  // The switch that justifies the feature existing: "will" appears 59 times as
+  // an ordinary word in the live corpus, so a hired Will needs the guard.
+  const withWill = { ...R, artists: [...R.artists, { name: "Will", aliases: [], studios: [] }] };
+  assert.deepEqual(matchArtists("I will be back soon", withWill), ["Will"], "off by default, an ordinary word matches");
+  const guarded = { ...R, artists: [...R.artists, { name: "Will", aliases: [], studios: [], requireCapital: true }] };
+  assert.deepEqual(matchArtists("I will be back soon", guarded), [], "the guard drops the ordinary word");
+  assert.deepEqual(matchArtists("Will pierced my ear", guarded), ["Will"], "and keeps the real mention");
+
+  // The guard belongs to the artist, so every spelling of them inherits it.
+  const alias = { artists: [{ name: "Will", aliases: ["Willy"], studios: [], requireCapital: true }], blocked: [], distinctPairs: [], updatedAt: null };
+  assert.deepEqual(matchArtists("willy did my helix", alias), [], "an alias inherits the guard");
+  assert.deepEqual(matchArtists("Willy did my helix", alias), ["Will"]);
+
+  // It must survive a write and read, and default to absent rather than false.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-cap-"));
+  const previous = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  try {
+    const { writeRoster: write, readRoster: read } = await import("../src/lib/artists");
+    write(guarded);
+    assert.equal(read().artists.find((a) => a.name === "Will")?.requireCapital, true, "the guard round-trips");
+    write({ ...R });
+    assert.equal(read().artists.find((a) => a.name === "Boo")?.requireCapital, undefined, "and is absent, not false, when off");
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // The hint is evidence, not a rule: it reports counts and changes nothing.
+  const { ambiguousNames } = await import("../src/lib/artists");
+  const hints = ambiguousNames(R, [{ text: "boo was lovely and Boo is great" }]);
+  const boo = hints.find((h) => h.artist === "Boo");
+  assert.equal(boo?.lower, 1, "lower-case occurrences are counted");
+  assert.equal(boo?.capitalised, 1, "and so are capitalised ones");
+  assert.equal(boo?.requireCapital, false, "with the current setting reported alongside");
 }
 
 console.log("selfcheck OK");

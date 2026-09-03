@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { appUser } from "@/lib/app-auth";
 import { readWorkspace } from "@/lib/store";
-import { DEFAULT_ROSTER, aliasSuggestions, confirmedDistinct, discoverArtists, duplicateSuggestions, mergeSeed, pairKey, readRoster, studioBreakdown, unevidencedTerms, writeRoster } from "@/lib/artists";
+import { DEFAULT_ROSTER, aliasSuggestions, ambiguousNames, confirmedDistinct, discoverArtists, duplicateSuggestions, mergeSeed, pairKey, readRoster, studioBreakdown, unevidencedTerms, writeRoster } from "@/lib/artists";
 import type { Roster } from "@/lib/artists";
 
 /**
@@ -72,6 +72,12 @@ function payload(roster: Roster, minCount = 2) {
      * they were removed is still carrying them.
      */
     unevidencedTerms: unevidencedTerms(roster, reviews),
+    /**
+     * Roster names that are also ordinary English words, with the counts needed
+     * to judge them. Matching is case-insensitive by default now - a customer
+     * writing "thank you boo" is naming Boo - so this is a hint, not a rule.
+     */
+    ambiguous: ambiguousNames(roster, reviews),
     knownStudios: [...new Set(readWorkspace().locations.map((l) => l.name))],
   };
 }
@@ -87,7 +93,7 @@ export async function POST(request: Request) {
   const denied = await requireAdmin();
   if (denied) return denied;
 
-  const body = await request.json().catch(() => null) as { action?: string; name?: string; alias?: string; into?: string; studios?: string[] } | null;
+  const body = await request.json().catch(() => null) as { action?: string; name?: string; alias?: string; into?: string; studios?: string[]; on?: boolean } | null;
   const action = body?.action;
   const name = body?.name?.trim();
 
@@ -182,6 +188,16 @@ export async function POST(request: Request) {
       if (!target) throw new Error(`${name} is not on the roster.`);
       const studios = Array.isArray(body?.studios) ? body.studios.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [];
       target.studios = [...new Set(studios)];
+    } else if (action === "capital") {
+      // Require a capital in the review before this name counts. Off by
+      // default: the old blanket rule cost Boo 2 of her 20 mentions. On is for
+      // the one name that needs it - "will" occurs 59 times as an ordinary word
+      // in these reviews, so a hired Will would otherwise collect 70 reviews
+      // instead of 18.
+      const target = find(name);
+      if (!target) throw new Error(`${name} is not on the roster.`);
+      if (body?.on === true) target.requireCapital = true;
+      else delete target.requireCapital;
     } else if (action === "distinct") {
       // "They are two different people." The third answer the panel was missing:
       // it offered only "merge into A" or "merge into B", so a pair that is

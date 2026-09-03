@@ -39,6 +39,22 @@ export type RosterArtist = {
    * of the alias problem. Nothing is scoped until someone chooses to scope it.
    */
   studios: string[];
+  /**
+   * Require a capital letter in the review before this name counts.
+   *
+   * Off by default, because a customer writing "boo" in lower case is still
+   * naming Boo - measured, that rule was costing her 2 of her 20 mentions, and
+   * every other ordinary-word name on the roster (Jade, Holly, Brook) has no
+   * lower-case occurrence at all, so the rule was earning nothing.
+   *
+   * It stays available per artist because one name is a genuine landmine:
+   * "will" appears 59 times in these reviews as an ordinary word ("will be
+   * back", "will definitely return") against 18 capitalised. Hire a Will and
+   * case-insensitive matching hands him 59 reviews he had nothing to do with.
+   * So the guard is a switch the owner can throw on the one name that needs it,
+   * not a list of guesses applied to everyone.
+   */
+  requireCapital?: boolean;
 };
 
 export type Roster = {
@@ -71,12 +87,19 @@ export function pairKey(a: string, b: string) {
 }
 
 /**
- * First names that are also ordinary English words. A roster entry in this set
- * only matches when the text capitalises it, so "the prices rose" is not Rose and
- * "a babbling brook" is not Brook. Names outside it match case-insensitively,
- * because customers write "izzy was lovely" in lower case constantly.
+ * First names that are also ordinary English words.
+ *
+ * This used to CHANGE MATCHING: any roster entry in the set counted only when
+ * capitalised. That was a hardcoded guess applied to real staff, and it was
+ * wrong - "a great piercer called boo" and "Thank you boo" are both Boo, and
+ * both were dropped.
+ *
+ * It is now only a HINT. The API reports which roster names are in this set
+ * along with how often the word appears lower-case in the actual reviews, so
+ * the owner can decide whether that particular name needs the guard. Matching
+ * is case-insensitive unless they say otherwise.
  */
-const AMBIGUOUS = new Set([
+export const AMBIGUOUS = new Set([
   "amber", "angel", "art", "bill", "boo", "brook", "chase", "dawn", "drew", "faith",
   "frank", "grace", "holly", "hope", "iris", "ivy", "jade", "joy", "lane", "mark",
   "may", "olive", "pearl", "reed", "rich", "rose", "ruby", "sage", "sky", "star",
@@ -212,6 +235,8 @@ export function readRoster(): Roster {
           name: a.name.trim(),
           aliases: Array.isArray(a.aliases) ? a.aliases.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [],
           studios: Array.isArray(a.studios) ? a.studios.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [],
+          // Absent means off, which is the default: match whatever the case.
+          ...(a.requireCapital === true ? { requireCapital: true } : {}),
         })),
       blocked: Array.isArray(parsed.blocked) ? parsed.blocked.filter((b) => typeof b === "string") : [],
       // Normalised on read as well as on write: a hand-edited file, or one
@@ -295,6 +320,35 @@ export function mergeSeed(current: Roster, seed: Roster = DEFAULT_ROSTER) {
   };
 }
 
+/**
+ * Roster names that are also ordinary English words, with the evidence needed to
+ * judge whether that matters: how often the word appears lower-case in the real
+ * reviews versus capitalised.
+ *
+ * Reported rather than acted on. The old code silently required a capital for
+ * every name on a hardcoded list, which cost Boo 2 of her 20 mentions while
+ * earning nothing on Jade, Holly or Brook - none of which occur in lower case
+ * at all. "will" is the case that justifies the switch existing: 59 lower-case
+ * against 18 capitalised.
+ */
+export function ambiguousNames(roster: Roster, reviews: Array<{ text?: string }>) {
+  const corpus = reviews.map((review) => review.text || "").join("\n");
+  const out: Array<{ artist: string; lower: number; capitalised: number; requireCapital: boolean }> = [];
+  for (const artist of roster.artists) {
+    if (!AMBIGUOUS.has(artist.name.toLowerCase())) continue;
+    const word = escapeRe(artist.name);
+    const all = corpus.match(new RegExp(`\\b${word}\\b`, "gi")) || [];
+    const capitalised = all.filter((hit) => /^\p{Lu}/u.test(hit)).length;
+    out.push({
+      artist: artist.name,
+      lower: all.length - capitalised,
+      capitalised,
+      requireCapital: artist.requireCapital === true,
+    });
+  }
+  return out.sort((a, b) => b.lower - a.lower);
+}
+
 /** Terms with no occurrence in any of these reviews, so they can never match. */
 export function unevidencedTerms(roster: Roster, reviews: Array<{ text?: string }>) {
   const corpus = reviews.map((review) => review.text || "").join("\n");
@@ -343,14 +397,16 @@ const DUPLICATE_THRESHOLD = Number(process.env.ARTIST_DUPLICATE_THRESHOLD) || 0.
  * cannot be shadowed by a shorter one it contains.
  */
 function lookupTerms(roster: Roster, studio?: string) {
-  const terms: Array<{ term: string; canonical: string }> = [];
+  const terms: Array<{ term: string; canonical: string; requireCapital: boolean }> = [];
   for (const artist of roster.artists) {
     // An artist with no studios matches everywhere. One with studios only
     // matches reviews from those studios - which is how two people sharing a
     // name at different branches stay separate.
     if (studio && artist.studios.length && !artist.studios.some((s) => s.toLowerCase() === studio.toLowerCase())) continue;
-    terms.push({ term: artist.name, canonical: artist.name });
-    for (const alias of artist.aliases) terms.push({ term: alias, canonical: artist.name });
+    // The flag belongs to the artist, so every spelling of them inherits it.
+    const requireCapital = artist.requireCapital === true;
+    terms.push({ term: artist.name, canonical: artist.name, requireCapital });
+    for (const alias of artist.aliases) terms.push({ term: alias, canonical: artist.name, requireCapital });
   }
   return terms.sort((a, b) => b.term.length - a.term.length);
 }
@@ -370,24 +426,23 @@ export function matchArtists(text: string, roster: Roster = readRoster(), studio
 
   // Omitting studio deliberately ignores scoping - used by the studio breakdown,
   // which has to see where a name appears before anyone decides how to scope it.
-  for (const { term, canonical } of lookupTerms(roster, studio)) {
+  for (const { term, canonical, requireCapital } of lookupTerms(roster, studio)) {
     if (blocked.has(term.toLowerCase())) continue;
-    // An ambiguous name must appear capitalised in the REVIEW to count; anything
-    // else may be written in lower case, which reviewers do constantly.
+    // Case-insensitive by default: customers write "izzy was lovely" and "thank
+    // you boo" in lower case constantly, and a name is a name either way.
     //
-    // The capitalisation requirement deliberately does not depend on how the
-    // owner typed the roster entry. This used to drop the "i" flag and match the
-    // stored spelling verbatim, so an entry saved as "rose" could never match
-    // "Rose was lovely" - a roster row that scored a permanent zero with no
-    // error shown. Match case-insensitively, then check the matched text.
-    const ambiguous = AMBIGUOUS.has(term.toLowerCase());
+    // The capitalisation requirement, where an artist has opted into it,
+    // deliberately does not depend on how the OWNER typed the roster entry -
+    // only on how the review is written. Matching the stored spelling verbatim
+    // meant an entry saved as "rose" could never match "Rose was lovely", a
+    // roster row scoring a permanent zero with no error shown.
     const pattern = new RegExp(`\\b${escapeRe(term)}\\b`, "gi");
-    if (!ambiguous) {
+    if (!requireCapital) {
       if (pattern.test(text)) found.add(canonical);
       continue;
     }
     for (const hit of text.matchAll(pattern)) {
-      if (/^[A-Z]/.test(hit[0])) { found.add(canonical); break; }
+      if (/^\p{Lu}/u.test(hit[0])) { found.add(canonical); break; }
     }
   }
   return [...found];

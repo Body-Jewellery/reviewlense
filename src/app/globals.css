@@ -356,6 +356,9 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .text-button.danger { color: var(--coral); }
 .roster-error { color: var(--coral); font-size: 12px; margin: 6px 0 12px; }
 .settings-row-stack { flex-direction: column; align-items: stretch; gap: 10px; }
+.capital-hint { margin-top: 4px; line-height: 1.5; }
+.capital-hint.risky { color: var(--coral); }
+.dark-mode .capital-hint.risky { color: #ff9b82; }
 .view-defaults { display: flex; flex-direction: column; gap: 10px; }
 .view-field { display: flex; flex-direction: column; gap: 3px; }
 .view-label { font: 500 10px 'DM Mono', monospace; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
