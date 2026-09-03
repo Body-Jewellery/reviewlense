@@ -859,6 +859,22 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   // looks like Brooke" when the string that matched was "Brook" asks them to
   // confirm a merge without showing what it was based on.
   assert.equal(forward[0].via, "Rokas");
+  // Shared opening characters break a tie that nothing else can. "Rihanna"
+  // scores 0.73 against BOTH "Hannah" and "Rianna" - same bigram overlap, same
+  // length gap, neither a prefix of the other - so an alphabetical fallback
+  // offered Hannah. Found by looking at the rendered panel, not by reading the
+  // code. Rihanna shares "ri" with Rianna and nothing with Hannah.
+  const bothWays = { artists: [{ name: "Hannah", aliases: [], studios: [] }, { name: "Rianna", aliases: [], studios: [] }], blocked: [], distinctPairs: [], updatedAt: null };
+  const rihanna = aliasSuggestions([{ name: "Rihanna", count: 1, studios: [], reviews: [] }] as never, bothWays);
+  assert.equal(rihanna[0].artist, "Rianna", "a tie is broken on shared opening characters, not alphabetically");
+  // And the same answer with the roster stored the other way round.
+  const reversedPair = { ...bothWays, artists: [...bothWays.artists].reverse() };
+  assert.equal(
+    aliasSuggestions([{ name: "Rihanna", count: 1, studios: [], reviews: [] }] as never, reversedPair)[0].artist,
+    "Rianna",
+    "whichever order they are stored in",
+  );
+
   const brookOnly = aliasSuggestions(rok as never, { artists: [brooke], blocked: [], distinctPairs: [], updatedAt: null });
   assert.equal(brookOnly[0].via, "Brook", "when an alias is what matched, the alias is what is reported");
   assert.equal(brookOnly[0].artist, "Brooke", "while the merge target stays the canonical name");

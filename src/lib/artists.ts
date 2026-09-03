@@ -734,12 +734,23 @@ export function aliasSuggestions(suggestions: Suggestion[], roster: Roster = rea
         if (similarity < best.similarity) continue;
 
         // Equal score: decide on evidence rather than storage order.
-        const prefix = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
+        //
+        // Shared opening characters first, because a misspelling nearly always
+        // preserves the start of a name. Found by looking at the rendered
+        // panel: "Rihanna" scores 0.73 against BOTH "Hannah" and "Rianna" -
+        // same bigram overlap, same length gap, neither a prefix - so the
+        // earlier tie-break fell through to alphabetical and offered Hannah.
+        // Rihanna shares "ri" with Rianna and nothing at all with Hannah.
         const bestLower = best.term.toLowerCase();
-        const isPrefix = prefix(candidate, lower);
-        const bestIsPrefix = prefix(candidate, bestLower);
-        if (isPrefix !== bestIsPrefix) {
-          if (isPrefix) best = { artist: artist.name, term, similarity };
+        const shared = (a: string, b: string) => {
+          let n = 0;
+          while (n < a.length && n < b.length && a[n] === b[n]) n++;
+          return n;
+        };
+        const run = shared(candidate, lower);
+        const bestRun = shared(candidate, bestLower);
+        if (run !== bestRun) {
+          if (run > bestRun) best = { artist: artist.name, term, similarity };
           continue;
         }
         const gap = Math.abs(lower.length - candidate.length);
