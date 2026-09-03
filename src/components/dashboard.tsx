@@ -1557,27 +1557,47 @@ function describeRosterAction(action: string, name: string, into?: string) {
                       five stars <i>and</i> an artist named, so it hides every 1- and 2-star review.
                     </small>
                   </div>
+                  {/*
+                    Segmented buttons, not a <select>. A native option list is
+                    painted by the browser, so it cannot be styled or
+                    screenshotted, and in dark mode it rendered near-invisible.
+                    This is the same control the time windows already use
+                    everywhere else in the app - consistent, themeable, and
+                    verifiable. The custom calendar exists for the same reason.
+                  */}
                   <div className="view-defaults">
-                    <label>
-                      <span>Filter</span>
-                      <select
-                        value={viewDefaults.defaultFilter}
-                        onChange={(event) => saveView({ ...viewDefaults, defaultFilter: event.target.value })}
-                      >
-                        {FILTERS.map((filter) => <option key={filter} value={filter}>{filter}</option>)}
-                      </select>
-                    </label>
-                    <label>
-                      <span>Window</span>
-                      <select
-                        value={String(viewDefaults.defaultWindowDays)}
-                        onChange={(event) => saveView({ ...viewDefaults, defaultWindowDays: Number(event.target.value) })}
-                      >
-                        {[7, 30, 60, 90, 365, 0].map((days) => (
-                          <option key={days} value={days}>{days ? `Last ${days} days` : "All time"}</option>
+                    <div className="view-field">
+                      <span className="view-label">Filter</span>
+                      <div className="window-picker" role="group" aria-label="Default landing filter">
+                        {FILTERS.map((filter) => (
+                          <button
+                            key={filter}
+                            type="button"
+                            className={`window-option ${viewDefaults.defaultFilter === filter ? "active" : ""}`}
+                            aria-pressed={viewDefaults.defaultFilter === filter}
+                            onClick={() => saveView({ ...viewDefaults, defaultFilter: filter })}
+                          >
+                            {filter}
+                          </button>
                         ))}
-                      </select>
-                    </label>
+                      </div>
+                    </div>
+                    <div className="view-field">
+                      <span className="view-label">Window</span>
+                      <div className="window-picker" role="group" aria-label="Default time window">
+                        {[7, 30, 60, 90, 365, 0].map((days) => (
+                          <button
+                            key={days}
+                            type="button"
+                            className={`window-option ${viewDefaults.defaultWindowDays === days ? "active" : ""}`}
+                            aria-pressed={viewDefaults.defaultWindowDays === days}
+                            onClick={() => saveView({ ...viewDefaults, defaultWindowDays: days })}
+                          >
+                            {days ? `${days}d` : "All"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
