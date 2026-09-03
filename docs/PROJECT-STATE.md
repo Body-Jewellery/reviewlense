@@ -77,6 +77,31 @@ and negative cases for the venue and the business), source precedence, review me
 UK/DST date boundaries, sentiment regressions taken from real reviews, and admin
 password rotation.
 
+## Owner-controlled settings (03 Sep 2026)
+
+Three things that decide what every KPI says used to be constants in source and
+are now files on the volume, editable in Settings:
+
+- `artists.json` - the roster. Who counts as an artist.
+- `settings.json` - topic rules, the sentiment star thresholds, per-review
+  sentiment overrides, and the shared reward shortlist.
+
+Both readers `structuredClone` their seed. That is not tidiness: they used to
+hand out the module-level default object itself, and the admin routes mutate what
+they are given in place, so on a fresh deploy the first edit rewrote the seed
+inside the running process and "reset to defaults" reset to the corrupted copy.
+
+Every route that reads these files is `force-dynamic`. A cached GET would show an
+owner a stale dashboard straight after their own edit.
+
+Cost figures come from Apify, not from a constant. `usageTotalUsd` on the run
+object is what was actually charged; `COST_PER_1K` is a labelled fallback and the
+UI says which one a number came from. The listed rate is $0.30/1k, not the $0.40
+that was assumed for weeks.
+
+`PLAN.md` holds the full 03 Sep audit: 143 findings, 78 closed with evidence, 65
+open and named.
+
 ## Open items
 
 1. **Google case `3-6784000041785`.** When approved: enable the v4 API, add the
@@ -85,8 +110,11 @@ password rotation.
 2. **Railway plan.** Was on trial credit. If it lapses the service stops and the
    volume goes with it, taking reviews and logins.
 3. **Known gaps.** No forgot-password hint on the login page; no self-service
-   password change; the reward shortlist persists per browser rather than being
-   shared, so it is invisible to other users.
+   password change. The reward shortlist is now shared server-side, so that gap
+   is closed. Login lockout is still per-email and in-process, so a restart
+   clears it. The default landing view is still hardcoded to Priority, which
+   structurally excludes every 1- and 2-star review - it needs a decision on
+   what the default should be, not a guess.
 
 ## History
 

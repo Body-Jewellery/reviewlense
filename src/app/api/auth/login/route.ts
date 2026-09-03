@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { APP_COOKIE, authenticate, signValue } from "@/lib/app-auth";
+import { APP_COOKIE, authenticate, signValue, sessionCookieOptions } from "@/lib/app-auth";
 
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60_000;
@@ -29,6 +29,6 @@ export async function POST(request: Request) {
   attempts.delete(email);
 
   const response = NextResponse.json({ ok: true });
-  response.cookies.set(APP_COOKIE, signValue({ email: user.email, issuedAt: Date.now() }), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 60 * 60 * 24 * 30, path: "/" });
+  response.cookies.set(APP_COOKIE, signValue({ email: user.email, issuedAt: Date.now() }), sessionCookieOptions());
   return response;
 }

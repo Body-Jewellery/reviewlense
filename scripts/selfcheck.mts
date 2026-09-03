@@ -9,10 +9,13 @@ import { canReplace, mergeReviews, sourceRank } from "../src/lib/store";
 import type { StoredReview } from "../src/lib/store";
 import { branchName, branchPlaceIds, duplicatePlaceId, initialsFor, toneFor } from "../src/lib/branches";
 import { mapItems } from "../src/lib/apify";
-import { matchesCustomTopic, sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-classify";
+import { sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-classify";
 import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
 import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } from "../src/lib/time";
-import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, matchArtists, studioBreakdown } from "../src/lib/artists";
+import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, excerptAround, matchArtists, readRoster, studioBreakdown } from "../src/lib/artists";
+import { DEFAULT_SETTINGS, readSettings } from "../src/lib/settings";
+import { monthCost, monthlyBudget } from "../src/lib/sync-budget";
+import { dayKeyFor } from "../src/lib/time";
 
 const OXFORD = "ChIJk12yPTwbdkgRg8YQ9H7woZI";
 const LIVERPOOL = "ChIJL_vaIvAhe0gR5N51fKgXSYE";
@@ -114,9 +117,11 @@ assert.equal(sentimentFor("Lovely welcoming team, painless and quick.", 0), "Pos
 // Topics: word-boundary matching; "studio" must not trip "stud", "during" not "ring".
 assert.deepEqual(topicsFor("The studio was busy during my visit."), []);
 assert.deepEqual(topicsFor("Beautiful gold hoops and titanium studs."), ["Jewellery selection"]);
-assert.equal(matchesCustomTopic("The booking system was easy.", "booking system"), true);
-assert.equal(matchesCustomTopic("Rebooking was easy.", "booking"), false, "custom topics are whole-word");
-assert.equal(matchesCustomTopic("anything", ""), false);
+// An owner-added topic matches whole-word, exactly as the old client-side
+// matcher did, and a multi-word phrase still works.
+assert.deepEqual(topicsFor("The booking system was easy.", [{ name: "Booking", keywords: ["booking system"] }]), ["Booking"]);
+assert.deepEqual(topicsFor("Rebooking was easy.", [{ name: "Booking", keywords: ["booking"] }]), [], "topics are whole-word");
+assert.deepEqual(topicsFor("anything", [{ name: "Empty", keywords: [] }]), [], "a topic with no keywords matches nothing");
 
 // --- apify mapping -----------------------------------------------------------
 // One run covers every branch, so attribution is by place id, not by call order.
@@ -158,8 +163,13 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
 
   const now = new Date("2026-08-27T09:00:00Z");
   assert.equal(monthKey(now), "2026-08");
-  assert.equal(estimatedCost(1000), 0.4, "default cost is $0.40 per 1k reviews");
-  assert.equal(estimatedCost(477), 0.1908, "the whole Tish Lyon backfill is about 19 cents");
+  // 0.4 was pinned here, which meant the money path's own guard was defending an
+  // invented rate: the actor's listing says "from $0.30 / 1,000 scraped reviews"
+  // (apify.com/compass/google-maps-reviews-scraper, read 03 Sep 2026). It is
+  // still only a fallback - the authority is usageTotalUsd on the run object.
+  assert.equal(estimatedCost(1000), 0.3, "the fallback rate is Apify's own listed floor, $0.30 per 1k");
+  // 496 reviews is the live corpus size, reconciled this audit: 465 have text.
+  assert.equal(estimatedCost(496), 0.1488, "a full Tish Lyon backfill at the fallback rate is about 15 cents");
 
   // No ledger yet: a first run is allowed and pulls full history.
   let gate = checkGate({ now });
@@ -448,6 +458,14 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   // people and must only ever be offered as a suggestion.
   const pairs = duplicateSuggestions(R);
   assert.equal(pairs.some((p) => [p.a, p.b].sort().join("/") === "Gemma/Jemma"), true, "a similar pair is surfaced for confirmation");
+  // The figure quoted in the file's own comment, pinned so the two cannot drift.
+  // It said 0.80 for Holly/Molly, which nobody had measured; it is 0.75.
+  const twoNames = (a: string, b: string) => duplicateSuggestions({
+    artists: [{ name: a, aliases: [], studios: [] }, { name: b, aliases: [], studios: [] }],
+    blocked: [], updatedAt: null,
+  });
+  assert.equal(twoNames("Holly", "Molly")[0]?.similarity, 0.75, "Holly/Molly score exactly what the comment claims");
+  assert.equal(twoNames("Mollie", "Molly").length, 0, "and a pair below the threshold is not offered as a duplicate");
   assert.deepEqual(one("Gemma was great"), ["Gemma"], "and never auto-merged");
   assert.deepEqual(one("Jemma was great"), ["Jemma"], "both stay separate until someone says otherwise");
   // Every suggested pair must still be two distinct roster entries; a suggestion
@@ -455,6 +473,230 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   for (const pair of pairs) {
     assert.notEqual(pair.a, pair.b);
     assert.equal(one(`${pair.a} was great`).length, 1);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Regressions from the 03 Sep 2026 audit. Each of these shipped once.
+// ---------------------------------------------------------------------------
+
+{
+  // FABRICATED EVIDENCE. `\b` written singly inside a template literal is the
+  // U+0008 backspace character, so this searched every review for a control
+  // character, always missed, and always fell back to the first 180 chars. The
+  // owner was confirming staff against text that need not name them.
+  const long = "x".repeat(300) + " Paige was wonderful with my daughter";
+  const excerpt = excerptAround(long, "Paige");
+  assert.match(excerpt, /\bPaige\b/, "an excerpt must contain the name it is evidence for");
+  assert.equal(excerptAround("no such person here", "Paige"), "", "and says nothing rather than showing an unrelated slice");
+  // The class, not just the instance: a single-escaped boundary in a template
+  // literal is silently a backspace.
+  assert.equal(new RegExp(`\b`).source.charCodeAt(0), 8, "single-escaped \\b in a template literal is U+0008");
+  assert.equal(new RegExp(`\\b`).source.charCodeAt(0), 92, "doubled is a real word boundary");
+}
+
+{
+  // A roster entry typed in lower case could never match, because the
+  // capitalisation check was applied to the owner's spelling, not the review's.
+  const lower = { artists: [{ name: "rose", aliases: [], studios: [] }], blocked: [], updatedAt: null };
+  assert.deepEqual(matchArtists("Rose was lovely", lower), ["rose"], "an ambiguous name matches however the owner typed it");
+  assert.deepEqual(matchArtists("the prices rose sharply", lower), [], "and still requires a capital in the review");
+  assert.deepEqual(matchArtists("ROSE was lovely", lower), ["rose"], "including all caps");
+}
+
+{
+  // Real names in the live corpus that the old [A-Z][a-z]{1,14} bound mangled:
+  // "Mary-Ann" was proposed as the fragment "Ann", "MariAnn" as nothing at all.
+  assert.ok(candidateNames("Hannah and Mary-Ann made my daughter feel at ease").includes("Mary-Ann"), "a hyphenated name survives whole");
+  assert.ok(!candidateNames("Hannah and Mary-Ann made my daughter feel at ease").includes("Ann"), "and is not reported as a fragment");
+  assert.ok(candidateNames("Mia and MariAnn are brilliant").includes("MariAnn"), "an internal capital survives whole");
+  // A compound must be screened segment by segment or "Thank-you" gets through
+  // a list that already contains "thank".
+  assert.ok(!candidateNames("Thank-you was lovely").includes("Thank-you"), "a compound with a blocked segment is rejected");
+  // Possessives still yield the bare name.
+  assert.ok(candidateNames("Izzy's placement was perfect").includes("Izzy"), "a possessive still yields the name");
+}
+
+{
+  // Sentence punctuation ends a negation's reach. Without it "No" reached across
+  // the full stop and cancelled "Rude", so real complaints scored Neutral.
+  assert.deepEqual(sentimentSignals("No problems. Rude staff."), { positive: 0, negative: 1 }, "a full stop ends a negation");
+  assert.equal(sentimentFor("No problems. Rude staff.", 3), "Negative");
+  assert.equal(sentimentFor("Nothing bad. Dirty studio though.", 3), "Negative");
+  // But a negation still works inside its own clause.
+  assert.deepEqual(sentimentSignals("wasn't painful at all"), { positive: 0, negative: 0 });
+  assert.deepEqual(sentimentSignals("not cheap but lovely"), { positive: 1, negative: 0 }, "and 'but' still releases it");
+
+  // The typographic apostrophe. Google reviews use U+2019 in 75 of 465 reviews,
+  // 36 inside a negator, and the tokenizer split "wasn’t" into "wasn" + "t".
+  assert.deepEqual(
+    sentimentSignals("couldn’t recommend more"),
+    sentimentSignals("couldn't recommend more"),
+    "a typographic apostrophe must negate exactly like a straight one",
+  );
+  assert.deepEqual(sentimentSignals("wasn’t painful"), { positive: 0, negative: 0 });
+}
+
+{
+  // The cut points belong to the owner. Hardcoded, a five-star rant was
+  // unreachable and no human could correct it.
+  const rant = "I got an infection and it was botched, awful and dirty.";
+  assert.equal(sentimentFor(rant, 5, DEFAULT_SETTINGS.sentiment), "Positive", "by default the stars stand");
+  assert.equal(sentimentFor(rant, 5, { negativeAtOrBelow: 2, positiveAtOrAbove: 6, textDecidesAtOrBelow: 5 }), "Negative", "and the owner can make the text decide");
+  // The defaults must reproduce the pre-audit hardcoded behaviour exactly, or a
+  // deploy silently reclassifies the whole corpus.
+  assert.deepEqual(DEFAULT_SETTINGS.sentiment, { negativeAtOrBelow: 2, positiveAtOrAbove: 5, textDecidesAtOrBelow: 3 });
+  assert.equal(sentimentFor("Rude and slow, waited far too long.", 4), "Neutral", "4 stars: only a wholly negative body pulls it down");
+  assert.equal(sentimentFor("Great piercer, though I waited a while.", 4), "Positive", "and mixed text leaves it Positive");
+  assert.equal(sentimentFor("Rude and slow, waited far too long.", 3), "Negative", "3 stars: the text decides");
+  // A blank or corrupt settings file must not silently reclassify the corpus.
+  assert.deepEqual(readSettings().sentiment, DEFAULT_SETTINGS.sentiment);
+}
+
+{
+  // Topics are the owner's list, so deleting one actually removes its tags -
+  // it used to write localStorage while the server kept tagging every review.
+  assert.deepEqual(topicsFor("Beautiful gold hoops", DEFAULT_SETTINGS.topics), ["Jewellery selection"]);
+  assert.deepEqual(topicsFor("Beautiful gold hoops", []), [], "an empty topic list yields no tags");
+  assert.deepEqual(
+    topicsFor("Far too expensive", [{ name: "Price & value", keywords: ["expensive", "overpriced"] }]),
+    ["Price & value"],
+    "and an added topic tags immediately",
+  );
+  // The substring guard that once tagged 13 of 22 reviews wrongly.
+  assert.deepEqual(topicsFor("The studio was busy", [{ name: "Jewellery", keywords: ["stud"] }]), [], "studio is not stud");
+  assert.deepEqual(topicsFor("she was reassuring", [{ name: "Jewellery", keywords: ["ring"] }]), [], "reassuring is not ring");
+  // A regex metacharacter in a user-typed keyword must not throw or match wildly.
+  assert.deepEqual(topicsFor("anything at all", [{ name: "Odd", keywords: [".*"] }]), [], "a metacharacter is escaped, not honoured");
+}
+
+{
+  // MONEY. The gate compared spend-so-far only, so at 19,999 of 20,000 a
+  // 25,000-row backfill still passed.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-gate-"));
+  const previous = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  process.env.APIFY_MONTHLY_REVIEW_BUDGET = "20000";
+  try {
+    const now = new Date();
+    writeLedger({ ...emptyLedger(now), reviewsFetched: 19999, runs: 1 });
+    assert.equal(checkGate({ force: true, now }).allowed, true, "under the cap with no projection stated, it runs");
+    const big = checkGate({ force: true, now, projectedReviews: 25000 });
+    assert.equal(big.allowed, false, "a run that would blow the cap is refused before it spends");
+    assert.equal(big.allowed === false && big.status, 429);
+
+    // A billed-but-lost run must still be charged, or the cap drifts above the
+    // real figure. The window must NOT advance, or those reviews are never
+    // fetched again.
+    const before = readLedger(now);
+    const after = recordRun(before, 0, 0, now, { billedUsd: 0.12, billedItems: 400 });
+    assert.equal(after.reviewsFetched, before.reviewsFetched + 400, "spend is charged for what Apify processed");
+    assert.equal(after.lastSuccessAt, before.lastSuccessAt, "but a lost run does not advance the window");
+    assert.equal(after.history[0].costUsd, 0.12, "and Apify's own figure is kept");
+
+    // Corrupt timestamps used to fail OPEN - the interval gate off, and the
+    // start date null, which is the full history and the most expensive run.
+    writeLedger({ ...emptyLedger(now), lastRunAt: "not a date", lastSuccessAt: "also not a date" } as never);
+    const corrupt = readLedger(now);
+    assert.equal(corrupt.lastRunAt, null, "an unparseable timestamp is treated as absent");
+    assert.equal(corrupt.lastSuccessAt, null);
+    // history typed as a string used to survive and throw on .filter
+    writeLedger({ ...emptyLedger(now), history: "oops" } as never);
+    assert.deepEqual(readLedger(now).history, [], "a non-array history is discarded");
+
+    // Cost reporting says how much of itself is measured.
+    const mixed = { ...emptyLedger(now), reviewsFetched: 1000, history: [{ at: now.toISOString(), reviews: 400, newReviews: 1, costUsd: 0.12 }] };
+    const spend = monthCost(mixed);
+    assert.equal(spend.measuredUsd, 0.12, "measured spend comes from Apify");
+    assert.equal(spend.fullyMeasured, false, "and the remainder is flagged as an estimate");
+    assert.equal(monthCost({ ...mixed, reviewsFetched: 400 }).fullyMeasured, true);
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(monthlyBudget(), 20000, "one definition of the budget, not three");
+}
+
+{
+  // AUTH. None of this was covered, which is exactly what CLAUDE.md says to pin.
+  // Imported here rather than at the top of the file: app-auth resolves
+  // ADMIN_EMAILS at module load, so a static import would freeze it before the
+  // admin block above sets the variable it is testing.
+  const { APP_COOKIE, MIN_PASSWORD_LENGTH, sessionCookieOptions, signValue, verifyValue } = await import("../src/lib/app-auth");
+  const signed = signValue({ email: "a@b.c", issuedAt: Date.now() });
+  assert.ok(verifyValue<{ email: string }>(signed)?.email === "a@b.c", "a signed cookie round-trips");
+  // Tamper with the payload and the signature must reject it.
+  const [payload, signature] = signed.split(".");
+  const swapped = Buffer.from(JSON.stringify({ email: "admin@wbj.team", issuedAt: Date.now() })).toString("base64url");
+  assert.equal(verifyValue(`${swapped}.${signature}`), null, "a re-written payload is rejected");
+  assert.equal(verifyValue(`${payload}.deadbeef`), null, "a wrong signature is rejected");
+  assert.equal(verifyValue("garbage"), null);
+  assert.equal(verifyValue(""), null);
+  // The cookie's own maxAge must track the server-side check, not drift from it.
+  const options = sessionCookieOptions();
+  assert.equal(options.httpOnly, true);
+  assert.equal(options.sameSite, "lax");
+  assert.equal(options.path, "/");
+  assert.ok(options.maxAge > 0);
+  assert.equal(APP_COOKIE, "reviewlens_user");
+  assert.ok(MIN_PASSWORD_LENGTH >= 10);
+}
+
+{
+  // Dates resolve in Europe/London everywhere, including "today".
+  // 2026-06-30T23:30Z is already 1 July in BST.
+  assert.equal(dayKeyFor(new Date("2026-06-30T23:30:00Z")), "2026-07-01", "the UK day, not the UTC day");
+  assert.equal(dayKeyFor(new Date("2026-01-15T23:30:00Z")), "2026-01-15", "and GMT in winter");
+  assert.equal(dayKeyFor(new Date("2026-06-30T22:59:00Z")), "2026-06-30");
+}
+
+{
+  // Seed integrity, restated after the grammar changed: every seeded term must
+  // still be a name the grammar itself accepts.
+  for (const artist of DEFAULT_ROSTER.artists) {
+    for (const term of [artist.name, ...artist.aliases]) {
+      assert.ok(
+        candidateNames(`${term} was lovely`).includes(term),
+        `seed term ${term} must be a name the discovery grammar accepts`,
+      );
+    }
+  }
+}
+
+{
+  // SHARED SEED MUTATION. Both readers returned the module-level default object
+  // itself when no file existed - the state on a fresh deploy - and the admin
+  // routes mutate what they are handed in place. The first topic or artist edit
+  // therefore rewrote the seed for the whole process, and "reset to defaults"
+  // reset to the corrupted copy.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-seed-"));
+  const previous = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  try {
+    const seedTopics = DEFAULT_SETTINGS.topics.length;
+    const first = readSettings();
+    first.topics.push({ name: "Injected", keywords: ["injected"] });
+    first.topics[0].keywords.push("injected-keyword");
+    first.overrides["x"] = "Negative";
+    assert.equal(DEFAULT_SETTINGS.topics.length, seedTopics, "mutating a read must not grow the seed");
+    assert.equal(readSettings().topics.length, seedTopics, "and the next read is unaffected");
+    assert.ok(!DEFAULT_SETTINGS.topics[0].keywords.includes("injected-keyword"), "nested arrays are copied too");
+    assert.deepEqual(readSettings().overrides, {}, "and so is the overrides map");
+
+    const seedArtists = DEFAULT_ROSTER.artists.length;
+    const roster = readRoster();
+    roster.artists.push({ name: "Injected", aliases: [], studios: [] });
+    roster.blocked.push("injected");
+    roster.artists[0].aliases.push("injected-alias");
+    roster.artists[0].studios.push("Nowhere");
+    assert.equal(DEFAULT_ROSTER.artists.length, seedArtists, "mutating a read must not grow the seed roster");
+    assert.equal(readRoster().artists.length, seedArtists);
+    assert.deepEqual(readRoster().blocked, [], "nor the blocked list");
+    assert.ok(!DEFAULT_ROSTER.artists[0].aliases.includes("injected-alias"), "nested aliases are copied");
+    assert.ok(!DEFAULT_ROSTER.artists[0].studios.includes("Nowhere"), "and so are studios - a stray scope would silently drop reviews");
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 

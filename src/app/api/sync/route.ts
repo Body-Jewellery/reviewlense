@@ -1,20 +1,48 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { appUser } from "@/lib/app-auth";
+import { appUser, sessionCookieOptions } from "@/lib/app-auth";
 import { encryptSession, googleSession, SESSION_COOKIE } from "@/lib/google-auth";
 import { canReplace, mergeReviews, readWorkspace, writeWorkspace } from "@/lib/store";
 import type { ReviewSource, StoredLocation, StoredReview } from "@/lib/store";
 import { sentimentFor, topicsFor } from "@/lib/review-classify";
 import { BUSINESS_NAME, branchName, formatDate, initialsFor, toneFor } from "@/lib/branches";
-import { checkGate, estimatedCost, readLedger, recordRun, reviewsStartDate, writeLedger } from "@/lib/sync-budget";
+import { checkGate, estimatedCost, isDeployed, readLedger, recordRun, reviewsStartDate, writeLedger } from "@/lib/sync-budget";
+import { branchPlaceIds } from "@/lib/branches";
 import type { UsageLedger } from "@/lib/sync-budget";
 import { fetchApifyReviews } from "@/lib/apify";
 import { fetchPlacesReviews } from "@/lib/places";
 import { demoData } from "@/lib/demo";
 
+/**
+ * Never cached. This reads JSON files on the mounted volume that the owner can
+ * change at any moment - the roster, the topic rules, the spend ledger - so a
+ * cached GET response would show them a stale dashboard after their own edit.
+ *
+ * Stated precisely, because a stale response during the audit was first blamed
+ * on this: the actual cause was the readers handing out their module-level
+ * default for mutation (see the clone() note in settings.ts). This marker is
+ * correct on its own merits - a response derived from mutable files must not be
+ * cached - but it was not what fixed that bug.
+ */
+export const dynamic = "force-dynamic";
+
 /** Guards the do/while below: a repeated nextPageToken would otherwise spin forever. */
-const MAX_REVIEW_PAGES = 200;
+const MAX_REVIEW_PAGES = Number(process.env.MAX_REVIEW_PAGES) || 200;
+
+/**
+ * One paid run at a time.
+ *
+ * Two requests could both clear the gate before either wrote to the ledger, and
+ * both would then start a billed run - the CI workflow's concurrency group only
+ * covers the workflow, not a dashboard click landing on the same tick.
+ *
+ * ponytail: in-process only, which is enough for a single Railway instance and
+ * wrong the moment there are two. A lock file on the shared volume is the
+ * upgrade if the service is ever scaled out.
+ */
+let paidRunInFlight: number | null = null;
+const IN_FLIGHT_TIMEOUT_MS = 10 * 60 * 1000;
 const STAR_RATINGS: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
 
 /**
@@ -96,7 +124,7 @@ async function accessTokenFor(session: { accessToken: string; refreshToken?: str
   (await cookies()).set(
     SESSION_COOKIE,
     encryptSession({ accessToken: refreshed.access_token, refreshToken: session.refreshToken, expiresAt: Date.now() + (refreshed.expires_in || 3600) * 1000 }),
-    { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 60 * 60 * 24 * 30, path: "/" },
+    sessionCookieOptions(),
   );
   return refreshed.access_token;
 }
@@ -214,7 +242,13 @@ export async function POST(request: Request) {
   // Apify bills per returned review, so every paid run passes the gate first:
   // paused, monthly budget, then minimum interval. force covers a backfill or a
   // deliberate "sync now" and still respects paused and budget.
-  const gate = checkGate({ force: full || params.get("force") === "1" });
+  // Ceiling this run could return, so the budget gate can refuse before the
+  // spend rather than after. maxReviews is per place, so it multiplies.
+  const branchCount = (branch ? branchPlaceIds().filter(([name]) => name.toLowerCase() === branch.toLowerCase()) : branchPlaceIds()).length;
+  const perPlace = full ? Number(process.env.APIFY_BACKFILL_MAX) || 5000 : Number(process.env.APIFY_MAX_REVIEWS) || 50;
+  const projectedReviews = branchCount * perPlace;
+
+  const gate = checkGate({ force: full || params.get("force") === "1", projectedReviews });
   if (!gate.allowed) {
     return NextResponse.json(
       { ...readWorkspace(), skipped: gate.reason, usage: usageSummary(gate.ledger) },
@@ -232,6 +266,14 @@ export async function POST(request: Request) {
     );
   }
 
+  if (paidRunInFlight && Date.now() - paidRunInFlight < IN_FLIGHT_TIMEOUT_MS) {
+    return NextResponse.json(
+      { ...stored, skipped: "A sync is already running. Wait for it to finish rather than starting a second billed run.", usage: usageSummary(gate.ledger) },
+      { status: 409 },
+    );
+  }
+  paidRunInFlight = Date.now();
+
   // Reserve the attempt before the paid call. Written afterwards, a crash or a
   // concurrent run leaves lastRunAt stale, and the interval gate lets the next
   // tick spend again immediately.
@@ -239,11 +281,16 @@ export async function POST(request: Request) {
 
   const startDate = full ? null : reviewsStartDate(gate.ledger);
   const window = startDate ? `reviews since ${startDate}` : "full history";
-  const apify = await fetchApifyReviews({
-    startDate,
-    maxReviews: full ? Number(process.env.APIFY_BACKFILL_MAX) || 5000 : undefined,
-    onlyBranch: branch,
-  });
+  let apify;
+  try {
+    apify = await fetchApifyReviews({
+      startDate,
+      maxReviews: full ? perPlace : undefined,
+      onlyBranch: branch,
+    });
+  } finally {
+    paidRunInFlight = null;
+  }
 
   if (apify) {
     const before = readWorkspace();
@@ -251,7 +298,12 @@ export async function POST(request: Request) {
     const newReviews = apify.reviews.filter((review) => !known.has(review.id)).length;
     // Re-read the ledger: a run that raced this one has updated it since the
     // gate, and merging into the stale snapshot would under-count the spend.
-    const ledger = recordRun(readLedger(), apify.fetched, newReviews);
+    // Pass Apify's own figures: charge the budget for what it processed, and
+    // keep the real dollar cost rather than re-deriving it from a static rate.
+    const ledger = recordRun(readLedger(), apify.fetched, newReviews, new Date(), {
+      billedUsd: apify.billedUsd,
+      billedItems: apify.billedItems,
+    });
     writeLedger(ledger);
     const usage = usageSummary(ledger);
 
@@ -270,6 +322,23 @@ export async function POST(request: Request) {
   if (places?.reviews.length) {
     const { status, body } = persist("places", places.reviews, places.locations);
     return NextResponse.json(body, { status });
+  }
+
+  // Demo data is a local development fixture and must never be written to a
+  // deployed store. It invents five members of staff (Maya, Sophie, Jess, Ava)
+  // who then appear as roster suggestions with current-looking dates, and it
+  // invents per-branch review counts and averages that render identically to
+  // Google's own figures. canReplace lets it through whenever the store is
+  // empty - which is exactly the lost-volume case, the one time it would be
+  // mistaken for real data.
+  if (isDeployed()) {
+    return NextResponse.json(
+      {
+        ...readWorkspace(),
+        error: "No review source returned anything. Check APIFY_TOKEN and PLACE_IDS - refusing to fill the dashboard with demo data.",
+      },
+      { status: 502 },
+    );
   }
 
   const demo = demoData();

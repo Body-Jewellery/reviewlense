@@ -1,13 +1,12 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
+import { sessionKey } from "./session-key";
 
 const SESSION_COOKIE = "reviewlens_google_session";
 const STATE_COOKIE = "reviewlens_google_state";
 const SCOPE = "https://www.googleapis.com/auth/business.manage";
 
-function secret() {
-  return process.env.GOOGLE_SESSION_SECRET || process.env.GOOGLE_CLIENT_SECRET || "development-only-change-me";
-}
+
 
 function encode(value: Buffer | string) {
   return Buffer.from(value).toString("base64url");
@@ -36,7 +35,7 @@ export function googleAuthUrl(origin: string, state: string) {
 
 export function encryptSession(payload: object) {
   const iv = crypto.randomBytes(12);
-  const key = crypto.createHash("sha256").update(secret()).digest();
+  const key = sessionKey();
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final()]);
   return [encode(iv), encode(encrypted), encode(cipher.getAuthTag())].join(".");
@@ -45,7 +44,7 @@ export function encryptSession(payload: object) {
 export function decryptSession(value: string) {
   try {
     const [ivValue, encryptedValue, tagValue] = value.split(".");
-    const key = crypto.createHash("sha256").update(secret()).digest();
+    const key = sessionKey();
     const decipher = crypto.createDecipheriv("aes-256-gcm", key, decode(ivValue));
     decipher.setAuthTag(decode(tagValue));
     return JSON.parse(Buffer.concat([decipher.update(decode(encryptedValue)), decipher.final()]).toString("utf8")) as { accessToken: string; refreshToken?: string; expiresAt: number };

@@ -88,6 +88,13 @@ const NEVER_AN_ARTIST = new Set([
   "rock", "everything", "aftercare", "all", "anyone", "again", "overall", "both",
   "after", "before", "such", "even", "once", "made", "having", "got", "came",
   "went", "start", "enough", "choosing", "nothing", "someone", "somebody",
+  // measured on the 465 texted reviews, not guessed: each of these is a name the
+  // grammar actually proposed. "you"/"germany" arrived with the "are" verb,
+  // "prices"/"morphosis"/"street" with "were", "fab" from "Fab service" and
+  // "Fab piercer", "st" and "birmingham" from "from St"/"from Birmingham".
+  "you", "germany", "prices", "morphosis", "fab", "st", "birmingham",
+  // competitor and brand names that appear in comparisons
+  "maria", "tash", "neilmed",
 ]);
 
 const file = () => path.join(process.env.DATA_DIR || ".data", "artists.json");
@@ -155,10 +162,26 @@ export const DEFAULT_ROSTER: Roster = {
   updatedAt: null,
 };
 
+/**
+ * A deep copy, always.
+ *
+ * Both readers used to hand back the module-level default object itself
+ * whenever the file was missing - which is the state on a fresh deploy, before
+ * anyone has saved anything. The admin routes then mutate what they are given
+ * in place (`topics.push`, `artists.push`, `topic.name = ...`,
+ * `target.aliases.push`), so the very first edit rewrote the seed inside the
+ * running process. Every later read returned the mutated seed, and a "reset to
+ * defaults" reset to the corrupted copy. Only a restart cleared it, which is
+ * what made this look like a caching problem for a while.
+ */
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
 export function readRoster(): Roster {
   try {
     const parsed = JSON.parse(fs.readFileSync(file(), "utf8")) as Roster;
-    if (!parsed || !Array.isArray(parsed.artists)) return DEFAULT_ROSTER;
+    if (!parsed || !Array.isArray(parsed.artists)) return clone(DEFAULT_ROSTER);
     return {
       artists: parsed.artists
         .filter((a) => a && typeof a.name === "string" && a.name.trim())
@@ -171,7 +194,7 @@ export function readRoster(): Roster {
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
     };
   } catch {
-    return DEFAULT_ROSTER;
+    return clone(DEFAULT_ROSTER);
   }
 }
 
@@ -180,6 +203,29 @@ export function writeRoster(roster: Roster) {
 }
 
 const escapeRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Dice-coefficient cut points for the two suggestion paths. Both were bare
+ * numbers with no explanation, beside a comment quoting a score nobody had
+ * measured. Measured now, on the pairs that actually matter here:
+ *
+ *   Izzy/Lizzy         0.86
+ *   Holly/Molly        0.75   different people - must stay a suggestion
+ *   Gemma/Jemma        0.75   different people
+ *   Rianna/Rihanna     0.73   the same person
+ *   Mollie/Molly, Federica/Frederick, Inka/Inks, Jade/Jada, Yumi/Rumi   all below 0.70
+ *
+ * So 0.70 is deliberately above nothing useful and below the closest genuine
+ * false-friend pair; the looser 0.60 applies only where a NEW name is being
+ * matched against an existing artist, because there the cost of a miss is a
+ * split leaderboard row and the cost of a hit is one dismissed suggestion.
+ *
+ * Neither number decides anything on its own - both only ever produce a
+ * suggestion a human confirms - which is why they are still constants rather
+ * than settings. That is a judgement worth revisiting if the roster grows.
+ */
+const ALIAS_THRESHOLD = Number(process.env.ARTIST_ALIAS_THRESHOLD) || 0.6;
+const DUPLICATE_THRESHOLD = Number(process.env.ARTIST_DUPLICATE_THRESHOLD) || 0.7;
 
 /**
  * Every term that resolves to a canonical name, longest first so a longer alias
@@ -215,11 +261,23 @@ export function matchArtists(text: string, roster: Roster = readRoster(), studio
   // which has to see where a name appears before anyone decides how to scope it.
   for (const { term, canonical } of lookupTerms(roster, studio)) {
     if (blocked.has(term.toLowerCase())) continue;
-    // An ambiguous name must appear capitalised to count; anything else may be
-    // written in lower case, which reviewers do constantly.
+    // An ambiguous name must appear capitalised in the REVIEW to count; anything
+    // else may be written in lower case, which reviewers do constantly.
+    //
+    // The capitalisation requirement deliberately does not depend on how the
+    // owner typed the roster entry. This used to drop the "i" flag and match the
+    // stored spelling verbatim, so an entry saved as "rose" could never match
+    // "Rose was lovely" - a roster row that scored a permanent zero with no
+    // error shown. Match case-insensitively, then check the matched text.
     const ambiguous = AMBIGUOUS.has(term.toLowerCase());
-    const pattern = new RegExp(`\\b${escapeRe(term)}\\b`, ambiguous ? "" : "i");
-    if (pattern.test(text)) found.add(canonical);
+    const pattern = new RegExp(`\\b${escapeRe(term)}\\b`, "gi");
+    if (!ambiguous) {
+      if (pattern.test(text)) found.add(canonical);
+      continue;
+    }
+    for (const hit of text.matchAll(pattern)) {
+      if (/^[A-Z]/.test(hit[0])) { found.add(canonical); break; }
+    }
   }
   return [...found];
 }
@@ -234,7 +292,10 @@ const PRE_TRIGGERS = [
 
 /** Verbs a person is the subject of. Deliberately broad - this only suggests. */
 const PERSON_VERBS = [
-  "was", "is", "were", "did", "does", "has", "had", "made", "makes", "guided",
+  // "are" was missing while is/was/were were all present. On the live corpus it
+  // is the only route to "Mia and MariAnn are brilliant"; it also proposes You,
+  // We and Germany, which is why those three joined the list below.
+  "was", "is", "are", "were", "did", "does", "has", "had", "made", "makes", "guided",
   "helped", "looked", "explained", "talked", "pierced", "took", "kept", "put",
   "gave", "showed", "sorted", "recommended", "advised", "listened", "reassured",
   "answered", "checked", "changed", "fitted", "cleaned", "walked", "went", "came",
@@ -242,7 +303,21 @@ const PERSON_VERBS = [
   "offered", "noticed", "understood", "greeted", "welcomed", "calmed", "eased",
 ];
 
-const NAME = "[A-Z][a-z]{1,14}";
+/**
+ * A staff first name as it appears in a review.
+ *
+ * The optional second half is not speculative - both forms occur in the live
+ * corpus and the bare `[A-Z][a-z]{1,14}` bound got both wrong. "Hannah and
+ * Mary-Ann made my daughter feel completely at ease" (Oxford Street) proposed
+ * "Ann", a fragment of a real name, and "Mia and MariAnn are brilliant"
+ * (Liverpool) proposed nothing at all - so one person was invisible at one
+ * branch and misspelt at the other, and no threshold could surface her.
+ *
+ * Apostrophe forms (O'Brien) are deliberately NOT covered: none occur in this
+ * corpus, and the possessive rule below needs "Izzy's" to yield "Izzy". Adding
+ * a case the data does not contain is how the fabricated aliases got here.
+ */
+const NAME = "[A-Z][a-z]{1,14}(?:-?[A-Z][a-z]{1,14})?";
 
 /**
  * Makes each word's first letter case-insensitive without an /i flag. The flag
@@ -266,6 +341,9 @@ export function candidateNames(text: string): string[] {
     if (!raw) return;
     const lower = raw.toLowerCase();
     if (NEVER_AN_ARTIST.has(lower)) return;
+    // Compound forms have to be screened segment by segment, or "Thank-you"
+    // slips past a list that already contains "thank".
+    if (lower.split(/[-]/).some((part) => NEVER_AN_ARTIST.has(part))) return;
     // "John Lewis", "Oxford Street": a capitalised word followed by another is a
     // full name or a brand, not a staff first name.
     const after = text.slice(index + raw.length).match(/^\s+([A-Z][a-z]+)/);
@@ -304,8 +382,15 @@ const EXAMPLES_PER_SUGGESTION = 6;
  * visible without shipping the whole review.
  */
 export function excerptAround(text: string, name: string, radius = 90) {
-  const at = text.search(new RegExp(`\b${escapeRe(name)}\b`, "i"));
-  if (at < 0) return text.slice(0, radius * 2).trim();
+  // The boundary escapes are DOUBLED on purpose. Written as a single \b
+  // inside a template literal they are the U+0008 backspace character, not a
+  // word boundary, so this searched every review for a control character,
+  // always got -1, and always fell back to the review's first 180 characters.
+  // The owner was confirming staff against excerpts that need not contain the
+  // proposed name - fabricated evidence in the one place built to show evidence.
+  const at = text.search(new RegExp(`\\b${escapeRe(name)}\\b`, "i"));
+  // Return nothing rather than an unrelated slice that reads like proof.
+  if (at < 0) return "";
   const start = Math.max(0, at - radius);
   const end = Math.min(text.length, at + name.length + radius);
   return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
@@ -406,7 +491,7 @@ export function aliasSuggestions(suggestions: Suggestion[], roster: Roster = rea
         if (!best || similarity > best.similarity) best = { artist: artist.name, similarity };
       }
     }
-    if (best && best.similarity >= 0.6) {
+    if (best && best.similarity >= ALIAS_THRESHOLD) {
       out.push({ candidate: suggestion.name, artist: best.artist, similarity: Math.round(best.similarity * 100) / 100, count: suggestion.count, reviews: suggestion.reviews });
     }
   }
@@ -415,7 +500,7 @@ export function aliasSuggestions(suggestions: Suggestion[], roster: Roster = rea
 
 /**
  * Roster entries similar enough to be the same person. Suggestion only: Holly and
- * Molly score 0.80 at the same studio and are different people, so identity is
+ * Molly score 0.75 at the same studio and are different people, so identity is
  * never inferred from similarity alone.
  */
 export function duplicateSuggestions(roster: Roster = readRoster()) {
@@ -424,7 +509,7 @@ export function duplicateSuggestions(roster: Roster = readRoster()) {
   for (let i = 0; i < names.length; i++) {
     for (let j = i + 1; j < names.length; j++) {
       const similarity = ratio(names[i].toLowerCase(), names[j].toLowerCase());
-      if (similarity >= 0.7) pairs.push({ a: names[i], b: names[j], similarity: Math.round(similarity * 100) / 100 });
+      if (similarity >= DUPLICATE_THRESHOLD) pairs.push({ a: names[i], b: names[j], similarity: Math.round(similarity * 100) / 100 });
     }
   }
   return pairs.sort((x, y) => y.similarity - x.similarity);

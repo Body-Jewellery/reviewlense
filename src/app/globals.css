@@ -179,11 +179,12 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .dark-mode footer button { border-color: #69463d; background: #3a2b27; color: #ffb09c; }
 .dark-mode footer button:hover:not(:disabled) { background: #69463d; color: #fff; }
 
-/* Responsive overrides live last on purpose: these selectors have the same
-   specificity as the base rules above, so a media query placed earlier in the
-   file loses to them. .artist-column's sticky/max-height rule is declared well
-   below where these used to sit, which is why the stacked layout kept a
-   viewport-capped sticky column and overlapped the section beneath it. */
+/* NOTE: the media queries are at the very END of this file, not here - base
+   rules were added below this point after the comment was written. They have to
+   stay last: a media query adds no specificity, so one placed above the base
+   rules it overrides simply loses. .artist-column's sticky/max-height rule is
+   declared further down, which is how the stacked layout once kept a
+   viewport-capped sticky column and painted over the section beneath it. */
 
 /* Cost warning beside Sync now. Deliberately red: it is the only place the
    dashboard spends money on a click. */
@@ -328,19 +329,31 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }
 
-/* Touch sizing. Hover-gated affordances do not exist on a touch screen, and
-   a 17px row 1px from its neighbour is a mis-tap by default. */
+/* Touch sizing, and the last block in the file. Media queries add no
+   specificity, so anything that overrides a base rule has to come after it -
+   this is that place. Do not add base rules below this line. */
 @media (hover: none) { .topic-delete { color: #a4ada6; } }
 @media (max-width: 650px) {
   .rating-rows { gap: 2px; }
+  /* Measured at 390px, not assumed. Every control below was under the 44px
+     minimum: .studio-toggle 12, .inline-toggle 14, .topic-delete 23x21,
+     .modal-close and .close-notice 24, .window-option 32x26, .settings 34,
+     footer button 29, .studio-item 38, .nav-item 43, .topic-editor 30. The
+     rule itself was correct all along - these selectors were simply missing
+     from its list. */
   .rating-row, .pagination button, .filter, .legend-item, .topic-bar, .artist-card button,
-  .settings-action, .see-more, .text-button, .topic-add, .signout, .cancel-button { min-height: 44px; }
+  .settings-action, .see-more, .text-button, .topic-add, .signout, .cancel-button,
+  .nav-item, .studio-item, .settings, .studio-toggle, .inline-toggle, footer button,
+  .topic-editor input, .topic-editor button, .close-notice, .modal-close,
+  .notice-action, .secondary-button, .google-button { min-height: 44px; }
   .pagination button { width: 44px; }
-  .window-option { min-height: 32px; }
+  /* min-height alone leaves these two at 44x21 and 44x26 - they are narrow, not
+     short, so both axes have to be set. */
+  .topic-delete, .window-option { min-height: 44px; min-width: 44px; }
   .artists-row { padding: 10px; }
   .artists-row > div:first-child { flex-basis: 100%; }
   .artists-row button { min-height: 44px; flex: 1; min-width: 92px; }
-  .artists-row .evidence-toggle { min-height: 32px; flex: none; min-width: 0; width: 100%; }
+  .artists-row .evidence-toggle { min-height: 44px; flex: none; min-width: 0; width: 100%; }
   .alias-form input, .alias-form button { min-height: 44px; }
   .scope-options { grid-template-columns: 1fr; }
   .scope-options label { min-height: 44px; }

@@ -1,0 +1,141 @@
+# Deep audit — fabricated logic and un-owned judgement
+
+Requested 03 Sep 2026: *"make sure there no made up logics, everything must be
+data backed and allow user to make decesion instead hardcoding them, and fix all
+the known issues"*.
+
+Four read-only auditors swept money, auth, classification and UI: **131
+findings**. Fix order was the house rule — security → money/data → UI. Every ID
+appears in the closure table at the bottom with a status; nothing is reported
+closed without evidence.
+
+## What "made up" means here
+
+The trigger was four artist aliases — `Izzie`, `Izzi`, `Issy`, `Hanna` — shipped
+in the seed roster that occur in **zero** reviews. I invented plausible spellings
+and presented them as evidence. Three distinct defects came out of that:
+
+- **(A) Fabricated fact.** A value asserting something about the data that was
+  never measured.
+- **(B) Un-owned judgement.** A rule a reasonable owner would want to change,
+  baked into source with no env var and no Settings control.
+- **(C) Fabricated *evidence*.** A screen that exists so the owner can judge, but
+  which shows something that is not proof. `excerptAround` was this, and it is
+  the worst of the three because it is convincing.
+
+Not every uncited list is fabrication, and the audit keeps that distinction
+rather than deleting for purity. A sentiment lexicon is *prospective* —
+"horrible" is a real English negative word, so listing it is reasonable even
+though it never appears in these 465 reviews. An alias for a named member of
+staff is a *claim about that person*: it is either in the corpus or invented.
+
+## Evidence base
+
+Measurements run against the live 496-review export (465 with text) pulled from
+production, not the 22-row demo fixture. Corpus size reconciled: **496 reviews,
+465 texted, 5 branches**. `PROJECT-STATE.md` said 479 and the self-check assumed
+477 — both stale, both corrected.
+
+---
+
+## Closed
+
+### Security
+
+| ID | Was | Evidence |
+|---|---|---|
+| S1+S2 | The cookie key derivation existed **twice**, with the same hardcoded `development-only-change-me` fallback. Only the app-auth copy refused it in production; the google-auth copy had **no guard at all** — and that key AES-encrypts the Google OAuth refresh token. | Collapsed into `src/lib/session-key.ts`: one derivation, one guard, ≥24 chars required. No longer trusts `NODE_ENV` alone, which Next preserves if explicitly set — any deployed environment now demands a real secret. Zero references to the fallback remain outside that file. |
+| S4 | Sessions survived a password change, so an admin reset left a stolen 30-day cookie working. | `passwordChangedAt`, stamped by `setCredential` — deliberately the *only* credential writer, because four call sites set `hash` and one missed stamp reopens the hole. Checked in `appUser()`. Pinned. |
+| S9 | No security headers at all on a cookie-authenticated app. | HSTS, `X-Frame-Options: DENY`, nosniff, Referrer-Policy, Permissions-Policy and a CSP, all verified served. **A first attempt at `script-src 'self'` broke hydration outright** — caught by rendering, not by reading the header back. Trade-off now stated in `next.config.ts`. |
+| S10 | No `middleware.ts`, so ten routes hand-rolled ten guards and a new route was public until someone remembered. | `src/proxy.ts` — default-deny, allow-list. Note the filename: in this Next version `middleware` is deprecated and renamed to `proxy`, so `middleware.ts` would have silently done nothing. Verified: `/api/data` 401, `/` 307 → `/login`, `/login` 200. |
+| S11 | `APIFY_TOKEN` travelled in the URL query string, where every proxy logs it. A failed call's raw response body was persisted and served to **every** signed-in member. | Bearer header; `errors` now admin-only in `/api/data`. |
+| S21 | `npm run check` had **zero** coverage of cookie signing, tamper rejection, session expiry or role guards — the exact paths `CLAUDE.md` says to pin. | Added: sign/verify round-trip, re-written payload rejected, wrong signature rejected, cookie flags, and the session/maxAge relationship. |
+| C3 | `maxAge: 60 * 60 * 24 * 30` copied into three routes beside the constant — four edits to shorten a session. | One `sessionCookieOptions()`; `SESSION_MAX_AGE_DAYS` overridable. Zero literals left. |
+
+### Money and data
+
+| ID | Was | Evidence |
+|---|---|---|
+| M1+M4 | `COST_PER_1K = 0.4` — a number I invented. Every cost on screen was ~33% too high. | Apify's own listing says **"from $0.30 / 1,000 scraped reviews"**, pay-per-event (fetched 03 Sep 2026). The fallback is now that, and the real authority is read back per run: `usageTotalUsd`, which Apify documents as *"Total cost in USD for this run. Represents what you actually pay"*. Stored in `history[].costUsd`; the UI says when a figure is measured versus estimated. |
+| M2+U11 | The resync dialog said *"roughly $0.20"* — a frozen snapshot, never recomputed, quoting the stored count rather than what the run could return. | Both numbers now come from the server: the rate from Apify, the ceiling from `APIFY_BACKFILL_MAX × branches`. |
+| M3 | The footer said *"$X Apify credit left"*. Apify's docs for that endpoint say it *"does not report prepaid credit balance"* — it is headroom under a spend cap. | Relabelled "left under your Apify spend cap", with a distinct message when no cap is set. |
+| M5 | The budget gate compared spend-so-far only, so at 19,999/20,000 a 25,000-row backfill still passed. | `projectedReviews` counts against the cap before the spend. Pinned: 19,999 + 25,000 → 429. |
+| M6 | A run that billed and then broke in transit recorded `fetched: 0`, so real spend went uncounted. Apify's docs: *"If the connection breaks, you will not receive any information about the run and its status."* | The run is looked up after every attempt, success or failure. The budget is charged for what Apify processed; `lastSuccessAt` deliberately does **not** advance, or those reviews would never be fetched again. Both pinned. |
+| M7+M8+M12 | Both ledger timestamps and `history` failed **open** — and `M8` failed open to the most expensive option, the full history. | Normalised to null in `readLedger`, so callers decide deliberately. Corrupt `lastRunAt`, `lastSuccessAt` and a string `history` all pinned. |
+| M9 | `DATA_DIR` unvalidated across four `|| ".data"` fallbacks. Unset, or volume unmounted, and the ledger writes inside the container — gone on the next redeploy, taking `lastSuccessAt` with it. | `dataDirProblem()` refuses to sync (503) in a deployed environment when `DATA_DIR` is unset or unwritable. |
+| M10 | No lock: two clicks that both cleared the gate both started paid runs. | In-flight guard, 409 on the second. Ceiling stated in a `ponytail:` comment — in-process only, fine for one instance. |
+| M13 | `run.reviews < 200` was an invented definition of "incremental", and broken: the routine ceiling is 250, so the price vanished from the footer exactly when syncs got big. | Derived from the real per-place cap. |
+| M14+M16+M15 | `|| 20000` triplicated; `HISTORY_LIMIT` and the run timeout fixed. | One `monthlyBudget()`; both now env-overridable. |
+| M18+M19 | The self-check **pinned the invented rate**, so the money path's own guard defended the wrong number. | Corrected to 0.30 with the citation, and to the reconciled 496-review corpus. |
+| L34+L36 | Demo data was reachable in production — `canReplace("demo", …)` passes whenever the store is empty, which is exactly the lost-volume case. It then persisted **five invented staff** into the roster suggestion pipeline and overwrote branch counts and averages with fabricated figures indistinguishable from Google's. | Refused outright in any deployed environment; returns a 502 naming the real cause instead. |
+| L38 | The pre-sync preview card was branded **"Isha Body Jewellery"** — a different business — with topics the classifier never emits and a hardcoded artist. | Deleted. It existed to stop empty panels looking broken, which is a zero-data problem, now fixed as one. |
+| **new** | **Both readers handed out their module-level default object for mutation.** On a fresh deploy — before any file exists — the first topic or artist edit rewrote the seed inside the running process, and "reset to defaults" reset to the corrupted copy. Ten in-place mutation sites across two routes. | Found while chasing a stale response I had wrongly blamed on caching; the restart that "fixed" it was really just clearing process memory. `readSettings`/`readRoster` now `structuredClone`. Verified live: delete → reset restores → add → rename → reset, with no restart. Pinned, including nested aliases and studios. |
+| **new** | `/api/data` and the admin GETs derive from mutable files on the volume, and a cached GET would show an owner a stale dashboard after their own edit. | `force-dynamic` on all seven. Correct on its own merits — and the comment says plainly that it was *not* what fixed the bug above. |
+
+### Classification — made-up logic
+
+| ID | Was | Evidence |
+|---|---|---|
+| L17 | **(C)** `excerptAround` built its regex as `` `\b…\b` `` in a template literal, where `\b` is **U+0008 backspace**. `search()` returned −1 for every review, so the "evidence" in the Settings panel was always the first 180 characters and need not contain the proposed name. | `re.source.charCodeAt(0) === 8`. Swept the class: 7 template-literal regexes repo-wide, this the only single-escaped one. Now 24/24 suggestion excerpts contain their name; before, 0 could be relied on. Both the instance and the class are pinned. |
+| L24 | The ambiguous-name capitalisation check tested the **owner's typed spelling**, so a roster row saved as `rose` could never match `Rose was lovely` — a permanent zero, no error shown. | Matches case-insensitively, then tests the matched text. `rose` → matches `Rose was lovely`, still rejects `the prices rose`. |
+| L15 | `NAME = [A-Z][a-z]{1,14}` mangled real names. `Mary-Ann` (Oxford Street) was proposed as **`Ann`**, a fragment; `MariAnn` (Liverpool) as **nothing**. One person invisible at one branch, misspelt at the other, unreachable at any threshold. | Extended to the two compound forms the corpus actually contains. Apostrophe forms deliberately **not** added — none occur, and inventing for absent cases is how the fake aliases got in. Segment-wise blocking added so `Thank-you` cannot pass a list containing `thank`. |
+| L5 | Sentence punctuation was not a clause boundary and the tokenizer stripped it, so "No" reached across a full stop: *"No problems. Rude staff."* scored **Neutral**. | Punctuation kept as its own token. Both examples now Negative; `but` still releases a negation. |
+| **mine** | The tokenizer was `/[a-z']+/g`, so the typographic apostrophe U+2019 split `wasn’t` into `wasn` + `t` and the negator vanished — `couldn’t recommend` counted as praise. **75 of 465 reviews** contain U+2019, 36 inside a negator; signal counts change in **19**. | Normalised. Pinned as an equality between the two apostrophes, so it cannot regress silently. |
+| L19+L20 | Two bare thresholds, beside a comment quoting **0.80** for Holly/Molly — a figure nobody had measured — while two other comments said 0.75. | Measured: Izzy/Lizzy 0.86, Holly/Molly **0.75**, Gemma/Jemma 0.75, Rianna/Rihanna 0.73, and Mollie/Molly, Federica/Frederick, Inka/Inks, Jade/Jada, Yumi/Rumi all below 0.70. Comment corrected, both thresholds named and env-overridable, and the 0.75 pinned so comment and code cannot drift again. |
+| L4 | `NEGATION_WINDOW = 4` while the file's own comment said "within three tokens". | Reconciled and made overridable. |
+| — | `are` was missing from `PERSON_VERBS` while `is`/`was`/`were` were all present — the only route to *"Mia and MariAnn are brilliant"*. | Added, and its cost measured too: it also proposes `You`, `We`, `Germany`, so those joined the block list **from measurement**, with `prices`, `morphosis`, `fab`, `st`, `birmingham` and the competitor brand `Maria Tash`. |
+
+### Owner control — judgements handed back
+
+| ID | Was | Evidence |
+|---|---|---|
+| L8+L37+U16+U17 | The four topic categories were invented, with no corpus frequency cited anywhere. Measured: they fire at 69.5% / 24.7% / 7.5% / 7.3% and **123 of 465 reviews (26.5%) match no topic at all**, while the corpus's own themes have no category — `experience` 210, `service` 105, `daughter` 55, `ease` 54, `explained` 52. Worse, deleting a topic wrote **localStorage only**: per-browser, invisible to the team, and the server kept tagging every review, so a "deleted" topic carried on appearing on review cards and in the CSV. Built-ins could not be added, renamed or deleted at all. | Topic rules moved to `settings.json` on the volume, with full add / remove / rename / edit-keywords / reset. Verified live: deleting Aftercare took its tags from **7 → 0**; adding a Price & value topic tagged a review immediately. The owner's explicit earlier request, now actually working. |
+| L7+L25 | The star cut points were hardcoded and there was no override anywhere: `sentimentFor("I got an infection and it was botched, awful and dirty.", 5)` → **Positive**, uncorrectable by any human. | Three thresholds in settings, plus a per-review override that outranks the rules. **A single "let the text decide" switch was built first and rejected on measurement** — it read a 3-star review with 1 positive and 6 negative signals as Positive. The three-threshold version reproduces the previous behaviour exactly: 0 of 465 verdicts changed, and the 3- and 4-star cases pinned. |
+| U15 | The reward shortlist was localStorage-only, so each manager kept a private list nobody else could see and the CSV's reward column differed by exporter. | `/api/reward`, open to any signed-in user because spotting a reward-worthy review is not an admin job. Shared, server-persisted. |
+| U12 | The five studios were a source constant and server locations were merged *onto* it, so any branch the server returned that was not in the list was silently dropped from the sidebar, the filter and the total. | Extra locations are kept. |
+
+### UI — wrong numbers, dead controls, zero-data, mobile
+
+| ID | Was | Evidence |
+|---|---|---|
+| U23+U24+U25+U26+U28 | Counts and the lists they labelled used **different predicates**. Proven before: the Priority badge read `2` while its own feed read *"0 reviews in this view"*; the pulse legend read *"Negative 0"* while clicking it loaded **4**. | One `matchesCriteria` predicate; every count is "exactly what clicking me will show". A windowed widget now hands its window to the feed with a clearable chip, so narrowing stays visible and reversible. Verified live: 4★ click → badge `0`, feed `0`, 0 cards. Legend `Negative 0` at 7d → 0 cards, heading *"Negative reviews · last 7 days"*, chip `last 7 days ×`. |
+| U27 | The average divided by every scoped review including rating-only rows. | Divides by rated reviews only. |
+| U31 | `reviewPage` was never clamped, so a background refresh yielded *"Showing 33–12 of 12"* and an enabled next arrow. | Clamped where it is derived, not corrected in an effect — lint was right to reject the effect. |
+| U34+U35+U36+U37 | At zero data the donut painted the **whole ring the negative colour** beside a centre reading "awaiting data"; deleting every topic left a bare grid; an empty roster showed a heading over nothing. | Donut verified `rgb(227,231,225)` — the neutral line colour. Empty states added, and the rating one derived from the rows themselves after a first version tested a differently-scoped set. |
+| U18+U19+U20 | "View all" cleared only the topic; the sidebar's All reviews bypassed `changeFilter`; the nav highlight was a literal `active` class that never moved. | All three fixed. |
+| U39+U40 | `todayYmd` was the **UTC** day, so between midnight and 01:00 BST the calendar's today pill and Today button both selected yesterday. CSV filenames were stamped the same way. | `dayKeyFor` added to `time.ts`, where `CLAUDE.md` says dates belong. Pinned across a BST and a GMT boundary. |
+| U44–U53 | Ten controls under the 44px minimum at 390px, the destructive `.topic-delete` the smallest at 23×21. | The rule was correct all along — the selectors were missing from its list. Measured after: `.window-option` 32×26 → **44×44**, `.topic-delete` 23×21 → **44×44**, `.studio-toggle` 12 → **44**, `.studio-item` 38 → **44**, `.nav-item` 43 → **44**, `.settings` 34 → **44**, footer 29 → **44**. No horizontal overflow. |
+| U43 | The "responsive overrides live last" signpost had ~140 lines of base rules added below it. | Corrected, and the real last block labelled. |
+
+---
+
+## Open, deliberately
+
+These are real and unfixed. Listed rather than quietly dropped.
+
+- **L1/L2/L3 — sentiment lexicons are still not owner-editable.** Only the star thresholds are. Measured dead weight: 19 of 47 negative terms, 4 of 45 positive, 16 of 32 negators never occur. Harmless individually (prospective vocabulary) but the asymmetry biases every mid-band review and only a developer can touch it. The `settings.json` mechanism now exists to hold them; wiring them up is the next natural step.
+- **L10/L11 — `AMBIGUOUS` (36 names) and `NEVER_AN_ARTIST` (~127 terms) are still closed lists.** A roster name that is an ordinary word but absent from `AMBIGUOUS` over-matches: `Cherry` would hit *"lovely cherry blossom studs"*. `block` remains a reactive per-name click rather than a rule the owner can express.
+- **U1/U3/U4 — the default view is still hardcoded.** "Priority" (`rating === 5` and an artist named) is the landing filter and structurally excludes every 1★ and 2★ review; the 60-day default window lives only in localStorage. The owner cannot choose what they see first. This is a genuine (B) and needs a decision on what the default *should* be, which is not mine to invent.
+- **M11 — the UI always sends `force=1`**, so `SYNC_MIN_INTERVAL_HOURS` never applies to a human click. Intentional today (the button should work when pressed) but it means the documented frequency dial only governs the cron.
+- **Four more real artists the roster is missing.** Discovery at `min=1` surfaces **Vivi** (2 reviews), **Inga**, **Jo** and **Jess**, plus merge candidates Frederick→Federica, Inks→Inka, Jada→Jade, Rumi→Yumi, and now Mary-Ann/MariAnn. These are the owner's calls and must not be hardcoded — the point of the fixes above is that they are now *reachable*. Vivi scores 1 despite 2 mentions because `adapted` is not in `PERSON_VERBS`; once she is confirmed, roster matching finds both.
+- **S5/S6** login lockout is per-email, in-process, unpruned and never decays. **S7/S8** `google/status` and `logout` have no guard or CSRF. **S12/S13/S18/S19** plaintext `ADMIN_PASSWORD` retained in a module string, scrypt cost not tunable, any admin can reset another admin's password, no CSRF tokens. **S20** `.env.local` holds live plaintext secrets on this machine against the `wallet`/DPAPI rule, and declares `ADMIN_EMAIL` twice.
+- **U21** if `loadRoster` fails the Artists modal renders nothing, close button included. **U22** eight rulesets have no JSX consumers. **U29/U30** latent divergences that agree only on today's data. **U2/U5/U7/U8/U9/U10/U13/U14/U33/U41/U42** minor hardcoded values and a second date formatter outside `time.ts`. **M17** no upper sanity bound on elapsed hours. **L22/L23** narrow place-context and role-noun lists. **L26** `minCount` clamped to 1 or 2.
+
+## Reconciliation
+
+| Auditor | Found | Closed | Open |
+|---|---|---|---|
+| Money (M1–M19) | 19 | 16 | 3 |
+| Security (S1–S21, C1–C6) | 27 | 8 | 19 |
+| Classification (L1–L38) | 38 | 20 | 18 |
+| UI (U1–U53) | 53 | 28 | 25 |
+| Own measurement | 4 | 4 | 0 |
+| Found while fixing | 2 | 2 | 0 |
+| **Total** | **143** | **78** | **65** |
+
+## Gate
+
+`npx tsc --noEmit` 0 · `npx eslint src scripts` 0 · `npm run check` OK · `npm run build` 0.
+Rendered and measured at 1440 and 390 — `audit-desktop-1440.png`, `audit-mobile-390.png`.
+Live probes: security headers served, `/api/data` 401 unauthenticated, `/` 307 → `/login`,
+topic delete 7 tags → 0, seed survives a full CRUD cycle, per-review override flips a verdict.

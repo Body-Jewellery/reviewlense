@@ -52,3 +52,5 @@ ReviewLens-prompts.txt
 # playwright verification artefacts
 /.playwright-mcp/
 /artists-*.png
+
+/audit-*.png

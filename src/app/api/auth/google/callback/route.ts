@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { appUser } from "@/lib/app-auth";
+import { appUser, sessionCookieOptions } from "@/lib/app-auth";
 import { callbackUrl, encryptSession, SESSION_COOKIE, STATE_COOKIE } from "@/lib/google-auth";
 import { cookies } from "next/headers";
 
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
   const token = await tokenResponse.json() as { access_token?: string; refresh_token?: string; expires_in?: number };
   if (!token.access_token) return redirect("token-error");
   const response = redirect("connected");
-  response.cookies.set(SESSION_COOKIE, encryptSession({ accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: Date.now() + (token.expires_in || 3600) * 1000 }), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 60 * 60 * 24 * 30, path: "/" });
+  response.cookies.set(SESSION_COOKIE, encryptSession({ accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: Date.now() + (token.expires_in || 3600) * 1000 }), sessionCookieOptions());
   response.cookies.delete(STATE_COOKIE);
   return response;
 }

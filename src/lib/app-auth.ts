@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { cookies } from "next/headers";
 import { writeJson } from "./store";
+import { sessionKey } from "./session-key";
 
 export const APP_COOKIE = "reviewlens_user";
 
@@ -23,20 +24,29 @@ export function isAdminEmail(email: string) {
 
 export type AppUser = { email: string; role: "admin" | "member" };
 
-type StoredUser = { email: string; hash: string; role: "admin" | "member" };
+type StoredUser = { email: string; hash: string; role: "admin" | "member"; passwordChangedAt?: number };
 
 /** Sessions older than this are rejected regardless of the cookie's own maxAge. */
-export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const SESSION_MAX_AGE_MS = Number(process.env.SESSION_MAX_AGE_DAYS) * 24 * 60 * 60 * 1000 || 30 * 24 * 60 * 60 * 1000;
 
-function key() {
-  const secret = process.env.GOOGLE_SESSION_SECRET || process.env.GOOGLE_CLIENT_SECRET;
-  // Without this the fallback below is a constant published in this repo, and
-  // anyone could mint an admin cookie without ever logging in.
-  if (!secret && process.env.NODE_ENV === "production") {
-    throw new Error("GOOGLE_SESSION_SECRET must be set in production - it signs login cookies.");
-  }
-  return crypto.createHash("sha256").update(secret || "development-only-change-me").digest();
+/**
+ * Every cookie that carries a session uses these. The maxAge was previously a
+ * `60 * 60 * 24 * 30` literal repeated in three routes alongside this constant,
+ * so shortening a session took four edits and any missed one left a cookie
+ * outliving the server-side check.
+ */
+export function sessionCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    maxAge: Math.floor(SESSION_MAX_AGE_MS / 1000),
+    path: "/",
+  };
 }
+
+/** Derivation and the production guard both live in session-key.ts. */
+const key = sessionKey;
 
 function encode(value: Buffer | string) {
   return Buffer.from(value).toString("base64url");
@@ -76,7 +86,12 @@ export async function appUser(): Promise<AppUser | null> {
   if (!payload?.email || !payload.issuedAt) return null;
   if (Date.now() - payload.issuedAt > SESSION_MAX_AGE_MS) return null;
   // Removing a user must take effect on their next request, not in 30 days.
-  if (!findUser(payload.email)) return null;
+  const stored = findUser(payload.email);
+  if (!stored) return null;
+  // A password change revokes every session issued before it, so an admin reset
+  // actually evicts whoever was holding the old cookie. Accounts predating this
+  // field have no stamp and keep their sessions until they expire.
+  if (stored.passwordChangedAt && payload.issuedAt < stored.passwordChangedAt) return null;
   return { email: payload.email, role: isAdminEmail(payload.email) ? "admin" : "member" };
 }
 
@@ -86,6 +101,18 @@ function hashPassword(password: string) {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.scryptSync(password, salt, 64).toString("hex");
   return `${salt}:${hash}`;
+}
+
+/**
+ * Sole writer of a credential. Stamping the time here rather than at each call
+ * site is deliberate: a session issued before a password change has to stop
+ * working, and there were four places that set `hash` - one forgotten stamp
+ * would silently keep a stolen cookie alive for the full 30 days.
+ */
+function setCredential<T extends { hash: string; passwordChangedAt?: number }>(user: T, password: string): T {
+  user.hash = hashPassword(password);
+  user.passwordChangedAt = Date.now();
+  return user;
 }
 
 function verifyPassword(password: string, stored: string) {
@@ -147,13 +174,13 @@ export function ensureAdmin() {
         if (process.env.NODE_ENV === "production") throw new Error("ADMIN_PASSWORD must be set to seed the admin account.");
         console.warn("ADMIN_PASSWORD unset - seeding admin accounts with a development-only password.");
       }
-      users.push({ email, hash: hashPassword(password || "dev-only-password"), role: "admin" });
+      users.push(setCredential({ email, hash: "", role: "admin" as const }, password || "dev-only-password"));
       changed = true;
       continue;
     }
 
     if (password && !verifyPassword(password, stored.hash)) {
-      stored.hash = hashPassword(password);
+      setCredential(stored, password);
       changed = true;
     }
     // An address promoted into ADMIN_EMAILS later still carries role "member".
@@ -189,7 +216,7 @@ export function setPassword(email: string, password: string) {
   const users = readUsers();
   const user = users.find((entry) => entry.email.toLowerCase() === email.trim().toLowerCase());
   if (!user) throw new Error("No account with that email.");
-  user.hash = hashPassword(password);
+  setCredential(user, password);
   writeUsers(users);
 }
 
@@ -205,7 +232,7 @@ export function addUser(email: string, password: string) {
   const users = readUsers();
   const normalized = email.trim().toLowerCase();
   if (users.some((user) => user.email.toLowerCase() === normalized)) throw new Error("That email already has access.");
-  users.push({ email: normalized, hash: hashPassword(password), role: isAdminEmail(normalized) ? "admin" : "member" });
+  users.push(setCredential({ email: normalized, hash: "", role: isAdminEmail(normalized) ? "admin" as const : "member" as const }, password));
   writeUsers(users);
 }
 

@@ -1,3 +1,6 @@
+import { readSettings } from "./settings";
+import type { SentimentRules, TopicRule } from "./settings";
+
 /**
  * Deterministic, negation-aware sentiment scoring. No model, no API: the volume
  * (hundreds of reviews) does not justify one, and this stays testable.
@@ -39,14 +42,38 @@ const NEGATORS = new Set([
   "can't", "cant", "cannot", "won't", "wont", "wouldn't", "wouldnt", "nothing",
 ]);
 
-/** "never made us feel rushed" puts four tokens between negator and target. */
-const NEGATION_WINDOW = 4;
+/**
+ * How far a negator reaches. "never made us feel rushed" puts four tokens
+ * between negator and target, which is where the number comes from - the file
+ * comment above used to say three while the constant was four.
+ */
+const NEGATION_WINDOW = Number(process.env.SENTIMENT_NEGATION_WINDOW) || 4;
 
-/** A clause boundary ends a negation's reach: "not cheap but lovely" keeps lovely. */
-const CLAUSE_BOUNDARIES = new Set(["but", "however", "though", "although", "yet"]);
+/**
+ * A negation stops here. "not cheap but lovely" keeps lovely.
+ *
+ * Sentence punctuation belongs in this set as much as "but" does. Without it,
+ * and with punctuation stripped by the tokenizer, "No problems. Rude staff."
+ * scored Neutral because "No" reached across the full stop and cancelled
+ * "Rude" - and so did "Nothing bad. Dirty studio though." Both are complaints.
+ */
+const CLAUSE_BOUNDARIES = new Set(["but", "however", "though", "although", "yet", ".", "!", "?", ";"]);
 
+/**
+ * Lower-cased word tokens, with sentence punctuation kept as its own token so a
+ * negation cannot reach past it.
+ *
+ * The apostrophe is normalised first. Google reviews use the typographic
+ * apostrophe U+2019 in 75 of these 465 reviews, 36 of them inside a negator
+ * contraction, and the old pattern split "wasn’t" into "wasn" and "t" - so the
+ * negator vanished and "couldn’t recommend" counted as praise. Measured: signal
+ * counts change for 19 reviews once normalised.
+ */
 function tokenize(text: string) {
-  return text.toLowerCase().match(/[a-z']+/g) || [];
+  return text
+    .toLowerCase()
+    .replace(/[‘’ʼ]/g, "'")
+    .match(/[a-z']+|[.!?;]/g) || [];
 }
 
 /** Counts positive and negative terms, dropping any inside a negation window. */
@@ -72,15 +99,22 @@ export function sentimentSignals(text: string) {
   return { positive, negative };
 }
 
-export function sentimentFor(text: string, rating?: number): "Positive" | "Neutral" | "Negative" {
+export function sentimentFor(
+  text: string,
+  rating?: number,
+  rules: SentimentRules = readSettings().sentiment,
+): "Positive" | "Neutral" | "Negative" {
   const { positive, negative } = sentimentSignals(text);
   if (typeof rating === "number" && rating > 0) {
-    if (rating <= 2) return "Negative";
-    // A 5-star rating is the reviewer's own verdict; trust it over the word lists.
-    if (rating >= 5) return "Positive";
-    // 4 stars is still a good review; only an all-negative body pulls it to Neutral.
-    if (rating === 4) return negative > 0 && positive === 0 ? "Neutral" : "Positive";
-    // 3 stars: the text decides.
+    // The cut points are the owner's, not mine. Hardcoded, they meant a
+    // five-star review reading "I got an infection and it was botched, awful
+    // and dirty" scored Positive with no way for anyone to say otherwise.
+    if (rating <= rules.negativeAtOrBelow) return "Negative";
+    if (rating >= rules.positiveAtOrAbove) return "Positive";
+    // Above the line where the text takes over, the stars stand: a 4-star
+    // review is a satisfied customer, and only a wholly negative body pulls it
+    // down to Neutral. At or below that line, fall through to the word lists.
+    if (rating > rules.textDecidesAtOrBelow) return negative > 0 && positive === 0 ? "Neutral" : "Positive";
   }
   // 3 stars and unrated reviews (some sources omit the rating field).
   if (negative > 0 && positive > 0) return "Neutral";
@@ -90,25 +124,27 @@ export function sentimentFor(text: string, rating?: number): "Positive" | "Neutr
 }
 
 /**
- * Word-boundary anchored via tokenization-equivalent regexes. Without \b these
- * were substring matches: "studio" contains "stud" and "reassuring" contains
- * "ring", so most reviews were wrongly tagged Jewellery selection.
+ * Topics a review matches, according to the owner's rules.
+ *
+ * These were four hardcoded regexes. Deleting a topic in Settings wrote only
+ * localStorage, so the server carried on tagging every review and the "deleted"
+ * topic kept appearing on review cards and in the CSV export - only the bar
+ * chart disappeared. Reading the rules here means a deletion actually deletes,
+ * for everyone, everywhere.
+ *
+ * Matching stays word-boundary anchored. Without that these were substring
+ * tests: "studio" contains "stud" and "reassuring" contains "ring", which
+ * wrongly tagged most reviews as Jewellery selection.
  */
-const TOPIC_PATTERNS: Array<[RegExp, string]> = [
-  [/\b(clean|cleanliness|hygiene|hygienic|sterile|sterilised|sterilized|safe|safety|spotless|immaculate)\b/, "Hygiene & safety"],
-  [/\b(aftercare|heal|heals|healed|healing)\b/, "Aftercare"],
-  [/\b(jewell?ery|gold|silver|titanium|rings?|studs?|earrings?|hoops?)\b/, "Jewellery selection"],
-  [/\b(artist|artists|piercer|piercers|pierced|piercing|piercings|staff|team|therapist)\b/, "Artist experience"],
-];
-
-export function topicsFor(text: string): string[] {
-  const lower = text.toLowerCase();
-  return TOPIC_PATTERNS.filter(([pattern]) => pattern.test(lower)).map(([, topic]) => topic);
+export function topicsFor(text: string, rules: TopicRule[] = readSettings().topics): string[] {
+  if (!text) return [];
+  const found: string[] = [];
+  for (const topic of rules) {
+    const terms = topic.keywords.filter(Boolean).map(escapeRe);
+    if (!terms.length) continue;
+    if (new RegExp(`\\b(?:${terms.join("|")})\\b`, "i").test(text)) found.push(topic.name);
+  }
+  return found;
 }
 
-/** Case-insensitive whole-word match for user-defined topics with no built-in pattern. */
-export function matchesCustomTopic(text: string, topic: string) {
-  const escaped = topic.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (!escaped) return false;
-  return new RegExp(`\\b${escaped.replace(/\s+/g, "\\s+")}\\b`, "i").test(text);
-}
+const escapeRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

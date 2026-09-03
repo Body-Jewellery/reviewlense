@@ -1,0 +1,173 @@
+import fs from "node:fs";
+import path from "node:path";
+import { writeJson } from "./store";
+
+/**
+ * Workspace settings the owner controls, kept on the volume beside artists.json.
+ *
+ * Everything here used to be a constant in source. Two of them were the worst
+ * kind: judgements about this business, invented by a developer, that the owner
+ * could not change without a deploy.
+ *
+ * - **Topics.** Four categories with 44 keywords, and no record anywhere of
+ *   where the categories came from. Measured against the live 465 texted
+ *   reviews they fire at: Artist experience 69.5%, Jewellery selection 24.7%,
+ *   Aftercare 7.5%, Hygiene & safety 7.3% - and **123 reviews (26.5%) match no
+ *   topic at all**. The corpus's own frequent themes have no category:
+ *   "experience" appears 210 times, "service" 105, "daughter" 55, "ease" 54,
+ *   "explained" 52. So the taxonomy is not wrong so much as arbitrary, which is
+ *   the owner's call to correct, not mine to guess again.
+ *
+ *   Worse, deleting a topic used to write localStorage only. It was per-browser,
+ *   invisible to the rest of the team, and the server kept tagging every review
+ *   anyway - so a "deleted" topic carried on rendering on review cards and in
+ *   the CSV export. Only the bar chart disappeared.
+ *
+ * - **Sentiment cut points.** The star thresholds are a judgement, and there was
+ *   no override anywhere: a five-star review reading "I got an infection and it
+ *   was botched" scored Positive and nobody could correct it.
+ *
+ * Seeded so the dashboard works on deploy; once settings.json exists on the
+ * volume these defaults are never consulted again.
+ */
+
+export type TopicRule = {
+  name: string;
+  /** Whole-word terms. Matching is word-boundary anchored, never substring. */
+  keywords: string[];
+};
+
+export type SentimentRules = {
+  /** At or below this many stars the review is Negative whatever the text says. */
+  negativeAtOrBelow: number;
+  /** At or above this, Positive - the reviewer's own verdict outranks our lexicon. */
+  positiveAtOrAbove: number;
+  /**
+   * Where the text takes over from the stars.
+   *
+   * At or below this rating the word lists decide; above it, and below
+   * `positiveAtOrAbove`, the stars stand and only a wholly negative body pulls
+   * the review down to Neutral.
+   *
+   * This is one number rather than a mode because the original code applied two
+   * different rules to 4 and 3 stars - "4 stars is still a good review" but "3
+   * stars: the text decides" - and a single "let the text decide in the middle"
+   * switch could not express that. Either it read a 3-star review with one
+   * positive and six negative signals as Positive, or it dragged a satisfied
+   * 4-star customer down to Negative. This is the line the owner would actually
+   * want to move.
+   */
+  textDecidesAtOrBelow: number;
+};
+
+export type Settings = {
+  topics: TopicRule[];
+  sentiment: SentimentRules;
+  /**
+   * Per-review sentiment corrections, keyed by review id. The escape hatch that
+   * did not exist: a misclassified review was only fixable by a code deploy.
+   */
+  overrides: Record<string, "Positive" | "Neutral" | "Negative">;
+  /**
+   * Reviews flagged for a staff reward, as `<reviewId>-<artist>`. This lived in
+   * localStorage, so it was per-browser: one manager's shortlist was invisible
+   * to everyone else and the CSV's reward column differed per exporter.
+   *
+   * ponytail: last write wins on this array. Fine for a five-person team on an
+   * atomic file write; needs per-key writes if that stops being true.
+   */
+  rewardShortlist: string[];
+  updatedAt: string | null;
+};
+
+/**
+ * The keywords are carried over verbatim from the TOPIC_PATTERNS they replace,
+ * so behaviour does not change on the deploy that makes them editable. Terms
+ * that never occur in the corpus are kept deliberately - a topic keyword is
+ * prospective vocabulary, unlike an alias for a specific person, which is a
+ * claim about that person. Measured non-occurring terms, for the record:
+ * cleanliness, safety, spotless, immaculate, heals, artist, artists, therapist.
+ */
+export const DEFAULT_SETTINGS: Settings = {
+  topics: [
+    { name: "Hygiene & safety", keywords: ["clean", "cleanliness", "hygiene", "hygienic", "sterile", "sterilised", "sterilized", "safe", "safety", "spotless", "immaculate"] },
+    { name: "Aftercare", keywords: ["aftercare", "heal", "heals", "healed", "healing"] },
+    { name: "Jewellery selection", keywords: ["jewellery", "jewelry", "gold", "silver", "titanium", "ring", "rings", "stud", "studs", "earring", "earrings", "hoop", "hoops"] },
+    { name: "Artist experience", keywords: ["artist", "artists", "piercer", "piercers", "pierced", "piercing", "piercings", "staff", "team", "therapist"] },
+  ],
+  // These three reproduce the previous hardcoded behaviour exactly - not
+  // approximately: 1-2 Negative, 5 Positive, 3 decided by the text, 4 kept
+  // Positive unless the body is wholly negative. Verified against the live 465
+  // texted reviews (0 verdicts changed) and against the self-check's synthetic
+  // 3- and 4-star cases, which is where a single-mode version came apart.
+  sentiment: { negativeAtOrBelow: 2, positiveAtOrAbove: 5, textDecidesAtOrBelow: 3 },
+  overrides: {},
+  rewardShortlist: [],
+  updatedAt: null,
+};
+
+const file = () => path.join(process.env.DATA_DIR || ".data", "settings.json");
+
+const cleanStrings = (value: unknown) =>
+  Array.isArray(value) ? value.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim()) : [];
+
+/**
+ * A deep copy, always.
+ *
+ * Both readers used to hand back the module-level default object itself
+ * whenever the file was missing - which is the state on a fresh deploy, before
+ * anyone has saved anything. The admin routes then mutate what they are given
+ * in place (`topics.push`, `artists.push`, `topic.name = ...`,
+ * `target.aliases.push`), so the very first edit rewrote the seed inside the
+ * running process. Every later read returned the mutated seed, and a "reset to
+ * defaults" reset to the corrupted copy. Only a restart cleared it, which is
+ * what made this look like a caching problem for a while.
+ */
+function clone<T>(value: T): T {
+  return structuredClone(value);
+}
+
+export function readSettings(): Settings {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file(), "utf8")) as Partial<Settings>;
+    if (!parsed || typeof parsed !== "object") return clone(DEFAULT_SETTINGS);
+    const sentiment = parsed.sentiment;
+    const overrides: Settings["overrides"] = {};
+    if (parsed.overrides && typeof parsed.overrides === "object") {
+      for (const [id, value] of Object.entries(parsed.overrides)) {
+        if (value === "Positive" || value === "Neutral" || value === "Negative") overrides[id] = value;
+      }
+    }
+    return {
+      // An empty topics array is a legitimate choice - the owner deleted them
+      // all - so it must survive, which is why this checks the type not the
+      // length. Falling back to the defaults would resurrect deleted topics.
+      topics: Array.isArray(parsed.topics)
+        ? parsed.topics
+            .filter((topic): topic is TopicRule => Boolean(topic) && typeof topic.name === "string" && Boolean(topic.name.trim()))
+            .map((topic) => ({ name: topic.name.trim(), keywords: cleanStrings(topic.keywords) }))
+        : DEFAULT_SETTINGS.topics,
+      sentiment: {
+        negativeAtOrBelow: numberIn(sentiment?.negativeAtOrBelow, 0, 5, DEFAULT_SETTINGS.sentiment.negativeAtOrBelow),
+        positiveAtOrAbove: numberIn(sentiment?.positiveAtOrAbove, 1, 6, DEFAULT_SETTINGS.sentiment.positiveAtOrAbove),
+        textDecidesAtOrBelow: numberIn(sentiment?.textDecidesAtOrBelow, 0, 5, DEFAULT_SETTINGS.sentiment.textDecidesAtOrBelow),
+      },
+      overrides,
+      rewardShortlist: cleanStrings(parsed.rewardShortlist),
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
+    };
+  } catch {
+    return clone(DEFAULT_SETTINGS);
+  }
+}
+
+/** Number(x) || fallback, not ??: a blanked field gives NaN, which ?? passes through. */
+function numberIn(value: unknown, min: number, max: number, fallback: number) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) return fallback;
+  return parsed;
+}
+
+export function writeSettings(settings: Settings) {
+  writeJson(file(), { ...settings, updatedAt: new Date().toISOString() });
+}

@@ -5,8 +5,7 @@ import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { AppUser } from "@/lib/app-auth";
 import type { StoredLocation, StoredReview } from "@/lib/store";
-import { matchesCustomTopic } from "@/lib/review-classify";
-import { formatDateTime, formatDayInput, zonedDayEnd, zonedDayStart } from "@/lib/time";
+import { dayKeyFor, formatDateTime, formatDayInput, zonedDayEnd, zonedDayStart } from "@/lib/time";
 import BrandMark from "@/components/brand-mark";
 import DateField from "@/components/date-field";
 
@@ -133,11 +132,15 @@ type Review = {
   artists?: string[];
 };
 
-const previewReviews: Review[] = [
-  { id: "preview-1", studio: "Isha Body Jewellery", initials: "IB", author: "Preview guest", date: "Sample", rating: 5, text: "Maya was incredible. She explained every step and made the piercing feel calm and professional.", sentiment: "Positive", topics: ["Aftercare"], artists: ["Maya"] },
-  { id: "preview-2", studio: "Isha Body Jewellery", initials: "IB", author: "Preview guest", date: "Sample", rating: 5, text: "A beautifully clean studio with thoughtful aftercare advice and a lovely jewellery selection.", sentiment: "Positive", topics: ["Hygiene & safety", "Jewellery selection"] },
-  { id: "preview-3", studio: "Isha Body Jewellery", initials: "IB", author: "Preview guest", date: "Sample", rating: 3, text: "The result is good, although the appointment started late and the consultation felt rushed.", sentiment: "Neutral", topics: ["Wait time", "Consultation"] },
-];
+/**
+ * There used to be three fabricated "preview" reviews here, shown to a
+ * signed-in user before the first sync. They were branded "Isha Body
+ * Jewellery" - a different business entirely - carried topics the classifier
+ * never emits ("Wait time", "Consultation") and credited an invented artist.
+ * They existed to keep the panels from looking broken when empty, which is a
+ * zero-data problem and is now solved as one. An empty dashboard that says so
+ * beats a populated one that is lying.
+ */
 
 const defaultStudios = [
   { name: "All studios", count: 0, tone: "all" },
@@ -323,21 +326,84 @@ export default function Dashboard({ user }: { user: AppUser }) {
     monthCostUsd?: number;
     monthReviews?: number;
     monthBudget?: number;
-    apifyRemainingUsd?: number;
+    /** Rate per 1k reviews. `costPer1kMeasured` says whether Apify supplied it. */
+    costPer1k?: number;
+    costPer1kMeasured?: boolean;
+    monthCostMeasured?: boolean;
+    backfillCeiling?: number;
+    /** Headroom under the account's spend cap - not a prepaid credit balance. */
+    apifyCapHeadroomUsd?: number;
+    apifyNoCapSet?: boolean;
     apifyMonthlyUsageUsd?: number;
     apifyError?: string;
   } | null>(null);
   const [activeTopic, setActiveTopic] = useState("");
+  /**
+   * A window handed to the feed by a windowed widget.
+   *
+   * Without this, clicking a legend row that read "Negative 0" over the last 7
+   * days loaded four negative reviews from all time - the count and its own
+   * action disagreeing. The click now carries the window that produced the
+   * number, and `feedRangeLabel` shows it as a chip the owner can clear, so
+   * narrowing stays their decision rather than a hidden one.
+   */
+  const [feedRange, setFeedRange] = useState<{ from: number; to: number } | null>(null);
+  const [feedRangeLabel, setFeedRangeLabel] = useState("");
+  /** Which nav row is highlighted. The class was a literal, so it never moved. */
+  const [activeSection, setActiveSection] = useState<"overview" | "feed" | "insights">("overview");
   const [loading, setLoading] = useState(true);
+
+  /**
+   * The single reader of /api/data.
+   *
+   * There were three copies of this fetch, each destructuring a different subset
+   * of the response, so anything added server-side reached one caller and not
+   * the others. Sentiment, topics and artists are all recomputed on read, which
+   * is exactly why every mutation has to come back through here.
+   */
+  const loadData = useCallback(async () => {
+    try {
+      const response = await fetch("/api/data");
+      const data = await response.json() as {
+        reviews?: StoredReview[];
+        locations?: StoredLocation[];
+        syncedAt?: string | null;
+        source?: string;
+        topics?: string[];
+        rewardShortlist?: string[];
+      };
+      if (data.reviews) setReviewList(data.reviews as Review[]);
+      if (data.locations?.length) {
+        // Merge onto the known branches but keep anything the server reports
+        // that is not in that list: a sixth branch used to be dropped silently
+        // from the sidebar, the filter and the total.
+        const merged = tishLyonLocations.map((base) => {
+          const server = data.locations?.find((location) => location.name.toLowerCase() === base.name.toLowerCase());
+          return server ? { ...base, count: server.count || base.count, url: server.url, averageRating: server.averageRating } : base;
+        });
+        const extra = data.locations
+          .filter((location) => !tishLyonLocations.some((base) => base.name.toLowerCase() === location.name.toLowerCase()))
+          .map((location) => ({ name: location.name, count: location.count || 0, tone: "all", url: location.url, averageRating: location.averageRating }));
+        setLocationList([...merged, ...extra]);
+      }
+      if (data.syncedAt) setLastSynced(data.syncedAt);
+      if (data.source) setDataSource(data.source);
+      // Workspace lists, not browser lists.
+      if (Array.isArray(data.topics)) setTopics(data.topics);
+      if (Array.isArray(data.rewardShortlist)) setRewardShortlist(data.rewardShortlist);
+    } catch {
+      // Leave whatever is on screen rather than blanking it on a transient error.
+    }
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const savedTheme = window.localStorage.getItem("reviewlens-theme") as "light" | "dark" | null;
-      const savedTopics = window.localStorage.getItem("reviewlens-topics");
-      const savedRewards = window.localStorage.getItem("reviewlens-reward-shortlist");
+      // Topics and the reward shortlist used to be read from localStorage here.
+      // Both are workspace state - one manager's deleted topic or shortlisted
+      // review has to be everyone's - so they come from /api/data now. Only the
+      // theme and the window choices are genuinely per-browser preferences.
       if (savedTheme) setTheme(savedTheme);
-      if (savedTopics) setTopics(JSON.parse(savedTopics));
-      if (savedRewards) setRewardShortlist(JSON.parse(savedRewards));
       const savedPulse = readWindow("reviewlens-window");
       if (savedPulse) setPulseWindow(savedPulse);
       const savedArtist = readWindow("reviewlens-artist-window");
@@ -355,21 +421,10 @@ export default function Dashboard({ user }: { user: AppUser }) {
         fetch("/api/sync/status").then((response) => (response.ok ? response.json() : null)).then(setSyncStatus).catch(() => {});
       }
       fetch("/api/auth/google/status").then((response) => response.json()).then((data: { connected?: boolean }) => setConnected(Boolean(data.connected))).catch(() => setConnected(false));
-      fetch("/api/data").then((response) => response.json()).then((data: { reviews?: StoredReview[]; locations?: StoredLocation[]; syncedAt?: string | null; source?: string }) => {
-        if (data.reviews?.length) setReviewList(data.reviews as Review[]);
-        if (data.locations?.length) {
-          const merged = tishLyonLocations.map((base) => {
-            const server = data.locations?.find((location) => location.name.toLowerCase() === base.name.toLowerCase());
-            return server ? { ...base, count: server.count || base.count, url: server.url, averageRating: server.averageRating } : base;
-          });
-          setLocationList(merged);
-        }
-        if (data.syncedAt) setLastSynced(data.syncedAt);
-        if (data.source) setDataSource(data.source);
-      }).catch(() => {}).finally(() => setLoading(false));
+      loadData().finally(() => setLoading(false));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [user.role]);
+  }, [user.role, loadData]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -393,23 +448,64 @@ export default function Dashboard({ user }: { user: AppUser }) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // Built-in topics are precomputed into review.topics; user-added ones fall back
-  // to a whole-word text match so their bars and filters are not permanently zero.
-  const topicMatches = (review: Review, topic: string) => review.topics.includes(topic) || matchesCustomTopic(review.text, topic);
+  // Every topic is a server-side rule now, so review.topics already carries the
+  // owner's full list - including ones they added. This used to fall back to a
+  // client-side text match because custom topics lived in localStorage.
+  const topicMatches = useCallback((review: Review, topic: string) => review.topics.includes(topic), []);
 
 
+
+  /**
+   * Every count and every list goes through this.
+   *
+   * The counts used to be written out one at a time, each applying a different
+   * subset of the active filters, so a badge could contradict the list it
+   * labelled: the Priority badge read 2 while its own feed read "0 reviews in
+   * this view", and the pulse legend read "Negative 0" while clicking it loaded
+   * four negative reviews. Passing overrides into a single predicate makes that
+   * class of bug unrepresentable rather than merely fixed.
+   */
+  const matchesCriteria = useCallback((review: Review, criteria: {
+    studio?: string;
+    filter?: string;
+    topic?: string;
+    artist?: string;
+    rating?: number;
+    range?: { from: number; to: number } | null;
+  }) => {
+    const studio = criteria.studio ?? activeStudio;
+    if (studio !== "All studios" && review.studio !== studio) return false;
+    const filter = criteria.filter ?? activeFilter;
+    if (filter !== "All reviews") {
+      if (filter === "Priority") {
+        if (!(review.rating === 5 && artistsOf(review).length > 0)) return false;
+      } else if (review.sentiment !== filter) return false;
+    }
+    const topic = criteria.topic ?? activeTopic;
+    if (topic && !topicMatches(review, topic)) return false;
+    const artist = criteria.artist ?? activeArtist;
+    if (artist && !artistsOf(review).includes(artist)) return false;
+    const rating = criteria.rating ?? activeRating;
+    if (rating && review.rating !== rating) return false;
+    const range = criteria.range === undefined ? feedRange : criteria.range;
+    if (range && !inWindow(review.dateISO, range)) return false;
+    return true;
+  }, [activeStudio, activeFilter, activeTopic, activeArtist, activeRating, feedRange, topicMatches]);
 
   const liveMode = connected || Boolean(lastSynced);
   // While the first /api/data is in flight, show nothing rather than flashing
   // sample reviews and a "Preview mode" banner at an owner with real data.
-  const dataReviews = useMemo(() => (loading ? [] : liveMode ? reviewList : previewReviews), [loading, liveMode, reviewList]);
+  const dataReviews = useMemo(() => (loading || !liveMode ? [] : reviewList), [loading, liveMode, reviewList]);
   const scopedReviews = useMemo(() => dataReviews.filter((review) => activeStudio === "All studios" || review.studio === activeStudio), [dataReviews, activeStudio]);
   // The clock is external mutable state, so it is read through a store rather than
   // during render. Server snapshot is 0, which shows every review until hydration.
   const nowHour = useSyncExternalStore(subscribeToClock, clientClockHour, serverClockHour);
   const nowMs = nowHour * CLOCK_GRANULARITY_MS;
   // Empty before hydration, so the calendar never reads the clock during render.
-  const todayYmd = nowMs ? new Date(nowMs).toISOString().slice(0, 10) : "";
+  // formatDayInput resolves in Europe/London. toISOString gave the UTC day, so
+  // between midnight and 01:00 BST the calendar's today pill and Today button
+  // both selected yesterday.
+  const todayYmd = nowMs ? dayKeyFor(new Date(nowMs)) : "";
   const pulseRange = useMemo(() => windowRange(pulseWindow, nowMs), [pulseWindow, nowMs]);
   const scopeLabel = activeStudio === "All studios" ? "Across all locations" : activeStudio;
   const windowLabel = windowLabelFor(pulseWindow);
@@ -454,15 +550,22 @@ export default function Dashboard({ user }: { user: AppUser }) {
   }, [dataReviews, activeStudio, rankRange]);
   const maxArtistCount = Math.max(1, ...artistRanking.rows.map((row) => row.count));
   /** Counts per star level over the studio-scoped set, highest star first. */
-  const ratingCounts = useMemo(() => {
-    const tally = [5, 4, 3, 2, 1].map((stars) => ({ stars, count: 0 }));
-    for (const review of scopedReviews) {
-      const row = tally.find((entry) => entry.stars === review.rating);
-      if (row) row.count++;
-    }
-    return tally;
-  }, [scopedReviews]);
+  // Was studio-only, so it disagreed with the feed whenever a topic or artist
+  // chip was active. Each row now counts exactly what clicking it will show.
+  const ratingCounts = useMemo(
+    () => [5, 4, 3, 2, 1].map((stars) => ({
+      stars,
+      count: dataReviews.filter((review) => matchesCriteria(review, { filter: "All reviews", rating: stars })).length,
+    })),
+    [dataReviews, matchesCriteria],
+  );
   const maxRatingCount = Math.max(1, ...ratingCounts.map((row) => row.count));
+  /**
+   * Reviews carrying a star rating. Apify returns rating-only reviews and also
+   * reviews with no usable rating; averaging over the whole scoped set divided
+   * a real sum by an inflated count and quietly understated the average.
+   */
+  const ratedReviews = useMemo(() => scopedReviews.filter((review) => typeof review.rating === "number" && review.rating > 0), [scopedReviews]);
   const artistRange = useMemo(() => windowRange(artistWindow, nowMs), [artistWindow, nowMs]);
   const artistWindowLabel = windowLabelFor(artistWindow);
   function persistWindow(key: string, next: WindowState) {
@@ -474,16 +577,31 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const recentReviews = useMemo(() => scopedReviews.filter((review) => {
     return inWindow(review.dateISO, pulseRange);
   }), [scopedReviews, pulseRange]);
+  // Counted the way the click behaves: the pulse window, this studio, and the
+  // sentiment itself - ignoring the feed's own filter, which the click replaces.
   const sentimentCounts = useMemo(() => {
     const counts = { Positive: 0, Neutral: 0, Negative: 0 };
-    for (const review of recentReviews) counts[review.sentiment]++;
+    for (const sentiment of ["Positive", "Neutral", "Negative"] as const) {
+      counts[sentiment] = dataReviews.filter((review) => matchesCriteria(review, {
+        filter: sentiment, topic: "", artist: "", rating: 0, range: pulseRange,
+      })).length;
+    }
     return counts;
-  }, [recentReviews]);
+  }, [dataReviews, matchesCriteria, pulseRange]);
   const sentimentTotal = recentReviews.length;
   const posPct = sentimentTotal ? Math.round((sentimentCounts.Positive / sentimentTotal) * 100) : 0;
   const neuPct = sentimentTotal ? Math.round((sentimentCounts.Neutral / sentimentTotal) * 100) : 0;
-  const donutGradient = `conic-gradient(var(--sage) 0 ${posPct}%, #e6ba73 ${posPct}% ${posPct + neuPct}%, #e7c2ba ${posPct + neuPct}% 100%)`;
-  const topicCounts = useMemo(() => topics.map((topic) => ({ topic, count: recentReviews.filter((review) => topicMatches(review, topic)).length })), [recentReviews, topics]);  
+  // With no reviews every stop collapses to 0%, which painted the entire ring
+  // the negative colour beside a centre reading "awaiting data".
+  const donutGradient = sentimentTotal
+    ? `conic-gradient(var(--sage) 0 ${posPct}%, #e6ba73 ${posPct}% ${posPct + neuPct}%, #e7c2ba ${posPct + neuPct}% 100%)`
+    : "conic-gradient(var(--line) 0 100%)";
+  const topicCounts = useMemo(() => topics.map((topic) => ({
+    topic,
+    count: dataReviews.filter((review) => matchesCriteria(review, {
+      filter: "All reviews", topic, artist: "", rating: 0, range: pulseRange,
+    })).length,
+  })), [dataReviews, matchesCriteria, topics, pulseRange]);
   const maxTopic = Math.max(1, ...topicCounts.map((item) => item.count));
   const artistMentionReviews = dataReviews.filter((review) => {
     const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
@@ -493,52 +611,94 @@ export default function Dashboard({ user }: { user: AppUser }) {
     if (!studioMatch || !artistsOf(review).length) return false;
     return inWindow(review.dateISO, artistRange);
   });
-  // Counted over the same studio and topic scope the feed uses, so the badge
-  // cannot disagree with the list it filters to.
-  const priorityCount = useMemo(() => dataReviews.filter((review) => {
-    const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
-    const topicMatch = !activeTopic || topicMatches(review, activeTopic);
-    return studioMatch && topicMatch && review.rating === 5 && artistsOf(review).length > 0;
-  }).length, [dataReviews, activeStudio, activeTopic]);  
+  // Exactly what clicking Priority would show, including the artist, rating and
+  // window chips the previous version ignored.
+  const priorityCount = useMemo(
+    () => dataReviews.filter((review) => matchesCriteria(review, { filter: "Priority" })).length,
+    [dataReviews, matchesCriteria],
+  );
 
-  const reviewSource = useMemo(() => dataReviews.filter((review) => {
-    const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
-    const filterMatch = activeFilter === "All reviews" || (activeFilter === "Priority" ? review.rating === 5 && artistsOf(review).length > 0 : review.sentiment === activeFilter);
-    const topicMatch = !activeTopic || topicMatches(review, activeTopic);
-    const artistMatch = !activeArtist || artistsOf(review).includes(activeArtist);
-    const ratingMatch = !activeRating || review.rating === activeRating;
-    return studioMatch && filterMatch && topicMatch && artistMatch && ratingMatch;
-  }), [activeFilter, activeStudio, activeTopic, activeArtist, activeRating, dataReviews]);  
+  const reviewSource = useMemo(() => dataReviews.filter((review) => matchesCriteria(review, {})), [dataReviews, matchesCriteria]);
   const totalReviewPages = Math.max(1, Math.ceil(reviewSource.length / reviewsPerPage));
-  const pagedReviews = reviewSource.slice((reviewPage - 1) * reviewsPerPage, reviewPage * reviewsPerPage);
+  /**
+   * The page actually shown, clamped as it is derived rather than corrected
+   * afterwards. A background refresh can shrink the set under the current page,
+   * which left an empty list, "Showing 33-12 of 12" and an enabled next arrow.
+   * Clamping in an effect would fix the display a render late and cascade.
+   */
+  const safePage = Math.min(Math.max(1, reviewPage), totalReviewPages);
+  const pagedReviews = reviewSource.slice((safePage - 1) * reviewsPerPage, safePage * reviewsPerPage);
 
   function changeFilter(filter: string) {
     setActiveFilter(filter);
     setReviewPage(1);
   }
 
-  function removeTopic(topic: string) {
-    if (!window.confirm(`Remove the "${topic}" topic?`)) return;
-    const nextTopics = topics.filter((item) => item !== topic);
-    setTopics(nextTopics);
-    try { window.localStorage.setItem("reviewlens-topics", JSON.stringify(nextTopics)); } catch {}
-    if (activeTopic === topic) setActiveTopic("");
-    setToast(`Removed "${topic}".`);
+  /** Applies a filter together with the window whose count produced it. */
+  function drillDown(next: { filter?: string; topic?: string; artist?: string }, range: { from: number; to: number } | null, label: string) {
+    if (next.filter !== undefined) setActiveFilter(next.filter);
+    if (next.topic !== undefined) setActiveTopic(next.topic);
+    if (next.artist !== undefined) setActiveArtist(next.artist);
+    setFeedRange(range);
+    setFeedRangeLabel(range ? label : "");
+    setReviewPage(1);
   }
 
-  function addTopic() {
+  function clearFeedRange() {
+    setFeedRange(null);
+    setFeedRangeLabel("");
+    setReviewPage(1);
+  }
+
+  /**
+   * Sends a topic change to the server and reloads the corpus.
+   *
+   * The reload matters: topics are recomputed on read, so a deleted topic has
+   * to disappear from every review's tags and from the CSV, not just from the
+   * bar chart. The old version wrote localStorage and did neither.
+   */
+  async function topicAction(action: string, payload: Record<string, unknown>) {
+    if (user.role !== "admin") {
+      setToast("Only an admin can change the topic list.");
+      return;
+    }
+    try {
+      const response = await fetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...payload }),
+      });
+      const data = await response.json() as { topics?: Array<{ name: string }>; error?: string };
+      if (!response.ok) throw new Error(data.error || "Could not update the topic list.");
+      setTopics((data.topics || []).map((topic) => topic.name));
+      await loadData();
+      return true;
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not update the topic list.");
+      return false;
+    }
+  }
+
+  async function removeTopic(topic: string) {
+    if (!window.confirm(`Remove the "${topic}" topic for everyone? It will disappear from every review's tags and from the CSV export.`)) return;
+    if (await topicAction("remove-topic", { name: topic })) {
+      if (activeTopic === topic) setActiveTopic("");
+      setToast(`Removed "${topic}" for the whole workspace.`);
+    }
+  }
+
+  async function addTopic() {
     const topic = newTopic.trim();
     if (!topic) return;
     if (topics.some((item) => item.toLowerCase() === topic.toLowerCase())) {
-      setToast("That sentiment topic already exists.");
+      setToast("That topic already exists.");
       return;
     }
-    const nextTopics = [...topics, topic];
-    setTopics(nextTopics);
-    window.localStorage.setItem("reviewlens-topics", JSON.stringify(nextTopics));
-    setNewTopic("");
-    setShowTopicEditor(false);
-    setToast(`${topic} added to sentiment topics.`);
+    if (await topicAction("add-topic", { name: topic })) {
+      setNewTopic("");
+      setShowTopicEditor(false);
+      setToast(`"${topic}" added for the whole workspace.`);
+    }
   }
 
   function exportCsv() {
@@ -564,7 +724,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
         ];
       }),
     ];
-    downloadCsv(`reviewlens-reviews-${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    downloadCsv(`reviewlens-reviews-${dayKeyFor(new Date())}.csv`, rows);
     setToast("CSV export downloaded.");
   }
 
@@ -580,16 +740,30 @@ export default function Dashboard({ user }: { user: AppUser }) {
         return [rankWindowLabel, row.artist, String(row.count), at(5), at(4), at(3), at(2), at(1)];
       }),
     ];
-    downloadCsv(`reviewlens-artist-mentions-${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    downloadCsv(`reviewlens-artist-mentions-${dayKeyFor(new Date())}.csv`, rows);
     setToast(`Exported ${artistRanking.rows.length} artist${artistRanking.rows.length === 1 ? "" : "s"}.`);
   }
 
-  function toggleReward(key: string, artist: string, author: string) {
+  async function toggleReward(key: string, artist: string, author: string) {
     const saved = rewardShortlist.includes(key);
-    const nextShortlist = saved ? rewardShortlist.filter((item) => item !== key) : [...rewardShortlist, key];
-    setRewardShortlist(nextShortlist);
-    window.localStorage.setItem("reviewlens-reward-shortlist", JSON.stringify(nextShortlist));
-    setToast(saved ? `${artist} removed from reward shortlist.` : `${artist} reward candidate saved from ${author}'s review.`);
+    // Optimistic, then reconciled with the server's list. Shared state now:
+    // this was localStorage, so each manager had a private shortlist nobody
+    // else could see and the CSV's reward column depended on who exported it.
+    setRewardShortlist(saved ? rewardShortlist.filter((item) => item !== key) : [...rewardShortlist, key]);
+    try {
+      const response = await fetch("/api/reward", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, on: !saved }),
+      });
+      const data = await response.json() as { rewardShortlist?: string[]; error?: string };
+      if (!response.ok) throw new Error(data.error || "Could not update the shortlist.");
+      setRewardShortlist(data.rewardShortlist || []);
+      setToast(saved ? `${artist} removed from the shared reward shortlist.` : `${artist} added to the shared reward shortlist from ${author}'s review.`);
+    } catch (error) {
+      setRewardShortlist(saved ? [...rewardShortlist, key] : rewardShortlist.filter((item) => item !== key));
+      setToast(error instanceof Error ? error.message : "Could not update the shortlist.");
+    }
   }
 
   function connectGoogle() {
@@ -597,7 +771,19 @@ export default function Dashboard({ user }: { user: AppUser }) {
   }
 
   function fullResync() {
-    if (!window.confirm("Refetch every review for all branches? This bills Apify for the full history, roughly $0.20 at your review count.")) return;
+    // The figure here used to be a hardcoded "roughly $0.20" - a snapshot of one
+    // past run, never recomputed, and quoting the stored count rather than what
+    // the run could actually return. Both numbers now come from the server: the
+    // rate from Apify where it is known, and the ceiling from the real per-place
+    // cap times the number of branches.
+    const rate = typeof syncStatus?.costPer1k === "number" ? syncStatus.costPer1k : null;
+    const ceiling = typeof syncStatus?.backfillCeiling === "number" ? syncStatus.backfillCeiling : null;
+    const stored = reviewList.length;
+    const money = (reviews: number) => (rate === null ? "an unknown amount" : `about $${((reviews / 1000) * rate).toFixed(2)}`);
+    const detail = ceiling
+      ? `You hold ${stored} reviews, so expect ${money(stored)}; the run's ceiling is ${ceiling} reviews, at most ${money(ceiling)}.`
+      : `You hold ${stored} reviews, so expect ${money(stored)}.`;
+    if (!window.confirm(`Refetch every review for all branches? This bills Apify for the full history. ${detail}`)) return;
     setShowSettings(false);
     return syncReviews({ full: true });
   }
@@ -682,7 +868,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
       setRoster(data);
       // Artists are matched server-side, so the reviews have to be refetched for
       // the change to reach the feed, the ranking and the mention cards.
-      fetch("/api/data").then((r) => r.json()).then((d) => { if (d.reviews) setReviewList(d.reviews as Review[]); }).catch(() => {});
+      void loadData();
       setToast(`Roster updated: ${action} ${name}.`);
     } else {
       setToast(data.error || "Could not update the roster.");
@@ -698,7 +884,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
     const data = await response.json().catch(() => ({}));
     if (response.ok) {
       setRoster(data);
-      fetch("/api/data").then((r) => r.json()).then((d) => { if (d.reviews) setReviewList(d.reviews as Review[]); }).catch(() => {});
+      void loadData();
       setToast(studios.length ? `${artist} limited to ${studios.join(", ")}.` : `${artist} now counts at every studio.`);
     } else {
       setToast(data.error || "Could not change the studios.");
@@ -743,9 +929,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
         <div className="brand"><BrandMark /><span>ReviewLens</span></div>
         <div className="sidebar-label">Workspace</div>
         <nav>
-          <button className="nav-item active" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}><span className="nav-icon">◉</span>Overview</button>
-          <button className="nav-item" onClick={() => { setActiveFilter("All reviews"); document.querySelector(".feed-section")?.scrollIntoView({ behavior: "smooth" }); }}><span className="nav-icon">▤</span>All reviews</button>
-          <button className="nav-item" onClick={() => document.querySelector(".insights")?.scrollIntoView({ behavior: "smooth" })}><span className="nav-icon">⌁</span>Insights</button>
+          <button className={`nav-item ${activeSection === "overview" ? "active" : ""}`} onClick={() => { setActiveSection("overview"); window.scrollTo({ top: 0, behavior: "smooth" }); }}><span className="nav-icon">◉</span>Overview</button>
+          <button className={`nav-item ${activeSection === "feed" ? "active" : ""}`} onClick={() => { setActiveSection("feed"); changeFilter("All reviews"); setActiveTopic(""); setActiveArtist(""); setActiveRating(0); clearFeedRange(); document.querySelector(".feed-section")?.scrollIntoView({ behavior: "smooth" }); }}><span className="nav-icon">▤</span>All reviews</button>
+          <button className={`nav-item ${activeSection === "insights" ? "active" : ""}`} onClick={() => { setActiveSection("insights"); document.querySelector(".insights")?.scrollIntoView({ behavior: "smooth" }); }}><span className="nav-icon">⌁</span>Insights</button>
         </nav>
         <div className="business-context"><b>Tish Lyon</b><span>Managed business</span></div>
         <button className="sidebar-label studio-label studio-toggle" onClick={() => setLocationsOpen(!locationsOpen)} aria-expanded={locationsOpen}>Locations <span className="loc-count">{locationsOpen ? "▾" : "▸"} {locationList.length}</span></button>
@@ -761,19 +947,19 @@ export default function Dashboard({ user }: { user: AppUser }) {
       <main className="main-content">
         <header className="topbar"><div><p className="eyebrow">TISH LYON · REVIEW INTELLIGENCE</p><h1>Good morning, {greeting.charAt(0).toUpperCase() + greeting.slice(1)} <span role="img" aria-label="sun">🌞</span></h1></div><div className="top-actions"><button className="secondary-button" onClick={exportCsv}>↓ Export CSV</button></div></header>
 
-        {showNotice && !liveMode && !loading && <section className="notice"><span className="notice-icon">i</span><div><b>Preview mode: sample reviews are shown</b><p>Connect the Google account that manages Tish Lyon to load all five branch locations and their reviews.</p></div><button className="notice-action" onClick={() => setShowConnect(true)}>Connect Google <span>→</span></button><button className="close-notice" onClick={() => setShowNotice(false)}>×</button></section>}
+        {showNotice && !liveMode && !loading && <section className="notice"><span className="notice-icon">i</span><div><b>No reviews loaded yet</b><p>Connect the Google account that manages Tish Lyon, or configure Place IDs and run a sync, to load all five branch locations and their reviews. Nothing is shown until real reviews arrive.</p></div><button className="notice-action" onClick={() => setShowConnect(true)}>Connect Google <span>→</span></button><button className="close-notice" onClick={() => setShowNotice(false)}>×</button></section>}
 
         {liveMode && dataSource === "demo" && <section className="notice demo-banner"><span className="notice-icon">i</span><div><b>Demo data shown</b><p>These are sample reviews. Connect Google or configure Place IDs to load live Tish Lyon reviews.</p></div><button className="close-notice" onClick={() => setDataSource("")}>×</button></section>}
         {liveMode && dataSource === "places" && <section className="notice demo-banner"><span className="notice-icon">i</span><div><b>Live reviews via Google Places</b><p>Pulled from the Places API for the configured branch locations. Connect Google Business Profile for full management.</p></div><button className="close-notice" onClick={() => setDataSource("")}>×</button></section>}
 
         {showConnect && <div className="modal-backdrop" role="dialog" aria-modal="true"><div className="connect-modal"><button className="modal-close" onClick={() => setShowConnect(false)}>×</button><div className="google-mark">G</div><h2>Connect Google Business Profile</h2><p>Sign in with the Google account that manages your verified studio locations. ReviewLens will request read-only Business Profile access.</p><div className="permission-list"><span>✓ Read verified locations</span><span>✓ Read location reviews</span><span>✓ Keep your workspace private</span></div><button className="google-button" onClick={connectGoogle}>Continue with Google <span>→</span></button><button className="cancel-button" onClick={() => setShowConnect(false)}>Cancel</button></div></div>}
 
-        <section className="metrics"><div className="metric-card"><span className="metric-label">Reviews monitored</span><strong>{scopedReviews.length}</strong><small className="neutral-stat">{liveMode ? (reviewList.length ? scopeLabel : "No reviews returned") : "Preview data"}</small></div><div className="metric-card rating-card"><span className="metric-label">Reviews by rating</span><div className="rating-rows">{ratingCounts.map((row) => <button key={row.stars} className={`rating-row ${activeRating === row.stars ? "active" : ""}`} onClick={() => { setActiveRating(activeRating === row.stars ? 0 : row.stars); setReviewPage(1); }} aria-label={`Show ${row.stars}-star reviews`} aria-pressed={activeRating === row.stars}><span className="rating-star">{row.stars}★</span><i><em style={{ width: `${(row.count / maxRatingCount) * 100}%` }} /></i><b>{row.count}</b></button>)}</div></div><div className="metric-card"><span className="metric-label">Avg. rating</span><strong>{scopedReviews.length ? (scopedReviews.reduce((sum, review) => sum + review.rating, 0) / scopedReviews.length).toFixed(1) : "—"} <small>{scopedReviews.length ? "/ 5" : ""}</small></strong><small className="neutral-stat">{liveMode ? scopeLabel : "Preview data"}</small></div><div className="metric-card"><span className="metric-label">Positive sentiment</span><strong>{scopedReviews.length ? `${Math.round(scopedReviews.filter((review) => review.sentiment === "Positive").length / scopedReviews.length * 100)}%` : "—"}</strong><small className="neutral-stat">{liveMode ? scopeLabel : "Preview data"}</small></div></section>
+        <section className="metrics"><div className="metric-card"><span className="metric-label">Reviews monitored</span><strong>{scopedReviews.length}</strong><small className="neutral-stat">{liveMode ? (reviewList.length ? scopeLabel : "No reviews returned") : "Awaiting first sync"}</small></div><div className="metric-card rating-card"><span className="metric-label">Reviews by rating</span><div className="rating-rows">{ratingCounts.every((row) => row.count === 0) ? <div className="empty-state">{ratedReviews.length ? "No rated reviews in this view." : "No rated reviews yet."}</div> : ratingCounts.map((row) => <button key={row.stars} className={`rating-row ${activeRating === row.stars ? "active" : ""}`} onClick={() => { setActiveRating(activeRating === row.stars ? 0 : row.stars); setReviewPage(1); }} aria-label={`Show ${row.stars}-star reviews`} aria-pressed={activeRating === row.stars}><span className="rating-star">{row.stars}★</span><i><em style={{ width: `${(row.count / maxRatingCount) * 100}%` }} /></i><b>{row.count}</b></button>)}</div></div><div className="metric-card"><span className="metric-label">Avg. rating</span><strong>{ratedReviews.length ? (ratedReviews.reduce((sum, review) => sum + review.rating, 0) / ratedReviews.length).toFixed(1) : "—"} <small>{ratedReviews.length ? "/ 5" : ""}</small></strong><small className="neutral-stat">{liveMode ? scopeLabel : "Awaiting first sync"}</small></div><div className="metric-card"><span className="metric-label">Positive sentiment</span><strong>{scopedReviews.length ? `${Math.round(scopedReviews.filter((review) => review.sentiment === "Positive").length / scopedReviews.length * 100)}%` : "—"}</strong><small className="neutral-stat">{liveMode ? scopeLabel : "Awaiting first sync"}</small></div></section>
 
-        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{!liveMode ? "Review preview" : activeFilter === "Priority" ? "Priority reviews" : activeFilter === "All reviews" ? "All reviews" : `${activeFilter} reviews`}{activeTopic && <span className="heading-topic"> · {activeTopic}</span>}{activeArtist && <span className="heading-topic"> · {activeArtist}</span>}{activeRating > 0 && <span className="heading-topic"> · {activeRating}★</span>}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "Sample data shown until public sync"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setActiveTopic(""); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{priorityCount}</span>}</button>)}{activeTopic && <button className="filter active topic-filter" onClick={() => { setActiveTopic(""); setReviewPage(1); }}>{activeTopic} ×</button>}{activeArtist && <button className="filter active topic-filter" onClick={() => { setActiveArtist(""); setReviewPage(1); }}>{activeArtist} ×</button>}{activeRating > 0 && <button className="filter active topic-filter" onClick={() => { setActiveRating(0); setReviewPage(1); }}>{activeRating}★ ×</button>}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = artistsOf(review); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div>{review.text ? <ReviewText text={review.text} /> : <p className="review-text no-text">Rating only — no written review.</p>}<div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{loading ? "Loading reviews…" : liveMode ? "No reviews match this view." : "No reviews match this filter."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (reviewPage - 1) * reviewsPerPage + 1 : 0}–{Math.min(reviewPage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={reviewPage === 1} onClick={() => setReviewPage((page) => Math.max(1, page - 1))}>←</button><b>Page {reviewPage} of {totalReviewPages}</b><button disabled={reviewPage === totalReviewPages} onClick={() => setReviewPage((page) => Math.min(totalReviewPages, page + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>{artistMentionReviews.length} mention{artistMentionReviews.length === 1 ? "" : "s"} · {artistWindowLabel}</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><WindowPicker compact label="Artist mentions time window" state={artistWindow} onChange={pickArtist} today={todayYmd} /><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => artistsOf(review).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio} <i>·</i> {review.date}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No artist mentions in this period.</div>}</div></section>
+        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{!liveMode ? "Reviews" : activeFilter === "Priority" ? "Priority reviews" : activeFilter === "All reviews" ? "All reviews" : `${activeFilter} reviews`}{activeTopic && <span className="heading-topic"> · {activeTopic}</span>}{activeArtist && <span className="heading-topic"> · {activeArtist}</span>}{activeRating > 0 && <span className="heading-topic"> · {activeRating}★</span>}{feedRange && <span className="heading-topic"> · {feedRangeLabel}</span>}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "No reviews yet"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setActiveTopic(""); setActiveArtist(""); setActiveRating(0); clearFeedRange(); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{priorityCount}</span>}</button>)}{activeTopic && <button className="filter active topic-filter" onClick={() => { setActiveTopic(""); setReviewPage(1); }}>{activeTopic} ×</button>}{activeArtist && <button className="filter active topic-filter" onClick={() => { setActiveArtist(""); setReviewPage(1); }}>{activeArtist} ×</button>}{activeRating > 0 && <button className="filter active topic-filter" onClick={() => { setActiveRating(0); setReviewPage(1); }}>{activeRating}★ ×</button>}{feedRange && <button className="filter active topic-filter" onClick={clearFeedRange} title="Clear the time window this view inherited">{feedRangeLabel || "windowed"} ×</button>}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = artistsOf(review); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div>{review.text ? <ReviewText text={review.text} /> : <p className="review-text no-text">Rating only — no written review.</p>}<div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{loading ? "Loading reviews…" : liveMode ? "No reviews match this view." : "No reviews yet. Connect Google or run a sync to load them."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (safePage - 1) * reviewsPerPage + 1 : 0}–{Math.min(safePage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={safePage === 1} onClick={() => setReviewPage(Math.max(1, safePage - 1))}>←</button><b>Page {safePage} of {totalReviewPages}</b><button disabled={safePage === totalReviewPages} onClick={() => setReviewPage(Math.min(totalReviewPages, safePage + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>{artistMentionReviews.length} mention{artistMentionReviews.length === 1 ? "" : "s"} · {artistWindowLabel}</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><WindowPicker compact label="Artist mentions time window" state={artistWindow} onChange={pickArtist} today={todayYmd} /><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => artistsOf(review).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio} <i>·</i> {review.date}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No artist mentions in this period.</div>}</div></section>
 
-          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>{activeStudio === "All studios" ? "Across all locations" : activeStudio} · {windowLabel}</p></div></div><WindowPicker label="Insights time window" state={pulseWindow} onChange={pickPulse} today={todayYmd} /><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend">{(["Positive", "Neutral", "Negative"] as const).map((sentiment) => <button key={sentiment} className={`legend-item ${activeFilter === sentiment ? "active" : ""}`} onClick={() => { changeFilter(activeFilter === sentiment ? "All reviews" : sentiment); }} aria-label={`Show ${sentiment.toLowerCase()} reviews`}><i className={`legend-dot ${sentiment.toLowerCase()}`} />{sentiment} <b>{sentimentCounts[sentiment]}</b></button>)}</div></div><div className="topic-heading"><h3>What guests talk about</h3><span>{recentReviews.length} reviews</span><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} maxLength={40} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{topicCounts.map((item) => <div className="topic-row" key={item.topic}><button className={`topic-bar ${activeTopic === item.topic ? "active" : ""}`} onClick={() => { setActiveTopic(activeTopic === item.topic ? "" : item.topic); setReviewPage(1); }} aria-label={`Filter reviews about ${item.topic}`}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></button><button className="topic-delete" onClick={() => removeTopic(item.topic)} aria-label={`Remove the ${item.topic} topic`} title={`Remove ${item.topic}`}>×</button></div>)}</div><div className="topic-heading rank-heading"><h3>Most mentioned artists</h3><span>{artistRanking.mentions} mention{artistRanking.mentions === 1 ? "" : "s"} · {artistRanking.artists} artist{artistRanking.artists === 1 ? "" : "s"}</span><button className="topic-add" onClick={exportArtistCsv} title="Export this ranking as CSV">↓ CSV</button></div><p className="panel-window">{rankWindowLabel}</p><WindowPicker compact label="Artist ranking time window" state={rankWindow} onChange={pickRank} today={todayYmd} /><div className="topic-bars rank-bars">{artistRanking.rows.length ? artistRanking.rows.map((row) => <button key={row.artist} className={`topic-bar ${activeArtist === row.artist ? "active" : ""}`} onClick={() => { setActiveArtist(activeArtist === row.artist ? "" : row.artist); setReviewPage(1); }} aria-label={`Filter reviews mentioning ${row.artist}`}><span>{row.artist}</span><b>{row.count}</b><small className="rank-stars">{row.stars.map((entry) => <span key={entry.stars}>{entry.stars}★ {entry.count}</span>)}</small><i><em style={{ width: `${(row.count / maxArtistCount) * 100}%` }} /></i></button>) : <div className="empty-state">No artist mentions in this period.</div>}</div></aside></section>
-        <footer>Last synced <b>{syncing ? "Syncing now..." : formatDateTime(lastSynced ?? undefined)}</b><span>·</span><button onClick={() => syncReviews()} disabled={syncing}>{syncing ? "Syncing…" : "Sync now"}</button>{user.role === "admin" && syncStatus && <span className="sync-cost">{typeof syncStatus.estimatedSyncCostUsd === "number" && syncStatus.estimatedSyncCostUsd > 0 ? `⚠ every sync costs about $${syncStatus.estimatedSyncCostUsd.toFixed(3)} (~${syncStatus.typicalReviews} reviews)` : "⚠ every sync bills Apify per review returned"}{typeof syncStatus.monthCostUsd === "number" && ` · $${syncStatus.monthCostUsd.toFixed(2)} this month`}{typeof syncStatus.apifyRemainingUsd === "number" ? ` · $${syncStatus.apifyRemainingUsd.toFixed(2)} Apify credit left` : syncStatus.apifyError ? ` · balance unavailable (${syncStatus.apifyError})` : ""}</span>}</footer>
+          <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>{activeStudio === "All studios" ? "Across all locations" : activeStudio} · {windowLabel}</p></div></div><WindowPicker label="Insights time window" state={pulseWindow} onChange={pickPulse} today={todayYmd} /><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend">{(["Positive", "Neutral", "Negative"] as const).map((sentiment) => <button key={sentiment} className={`legend-item ${activeFilter === sentiment ? "active" : ""}`} onClick={() => { const on = activeFilter === sentiment; drillDown({ filter: on ? "All reviews" : sentiment, topic: "", artist: "" }, on ? null : pulseRange, windowLabel); if (!on) setActiveRating(0); }} aria-label={`Show ${sentiment.toLowerCase()} reviews`}><i className={`legend-dot ${sentiment.toLowerCase()}`} />{sentiment} <b>{sentimentCounts[sentiment]}</b></button>)}</div></div><div className="topic-heading"><h3>What guests talk about</h3><span>{recentReviews.length} reviews</span><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} maxLength={40} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{!topicCounts.length ? <div className="empty-state">No topics. Use &ldquo;+ Add topic&rdquo; to choose what to track.</div> : topicCounts.map((item) => <div className="topic-row" key={item.topic}><button className={`topic-bar ${activeTopic === item.topic ? "active" : ""}`} onClick={() => { const on = activeTopic === item.topic; drillDown({ topic: on ? "" : item.topic, filter: "All reviews" }, on ? null : pulseRange, windowLabel); }} aria-label={`Filter reviews about ${item.topic}`}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></button><button className="topic-delete" onClick={() => removeTopic(item.topic)} aria-label={`Remove the ${item.topic} topic`} title={`Remove ${item.topic}`}>×</button></div>)}</div><div className="topic-heading rank-heading"><h3>Most mentioned artists</h3><span>{artistRanking.mentions} mention{artistRanking.mentions === 1 ? "" : "s"} · {artistRanking.artists} artist{artistRanking.artists === 1 ? "" : "s"}</span><button className="topic-add" onClick={exportArtistCsv} title="Export this ranking as CSV">↓ CSV</button></div><p className="panel-window">{rankWindowLabel}</p><WindowPicker compact label="Artist ranking time window" state={rankWindow} onChange={pickRank} today={todayYmd} /><div className="topic-bars rank-bars">{artistRanking.rows.length ? artistRanking.rows.map((row) => <button key={row.artist} className={`topic-bar ${activeArtist === row.artist ? "active" : ""}`} onClick={() => { const on = activeArtist === row.artist; drillDown({ artist: on ? "" : row.artist, filter: "All reviews" }, on ? null : rankRange, rankWindowLabel); }} aria-label={`Filter reviews mentioning ${row.artist}`}><span>{row.artist}</span><b>{row.count}</b><small className="rank-stars">{row.stars.map((entry) => <span key={entry.stars}>{entry.stars}★ {entry.count}</span>)}</small><i><em style={{ width: `${(row.count / maxArtistCount) * 100}%` }} /></i></button>) : <div className="empty-state">No artist mentions in this period.</div>}</div></aside></section>
+        <footer>Last synced <b>{syncing ? "Syncing now..." : formatDateTime(lastSynced ?? undefined)}</b><span>·</span><button onClick={() => syncReviews()} disabled={syncing}>{syncing ? "Syncing…" : "Sync now"}</button>{user.role === "admin" && syncStatus && <span className="sync-cost">{typeof syncStatus.estimatedSyncCostUsd === "number" && syncStatus.estimatedSyncCostUsd > 0 ? `⚠ every sync costs about $${syncStatus.estimatedSyncCostUsd.toFixed(3)} (~${syncStatus.typicalReviews} reviews${syncStatus.costPer1kMeasured ? "" : ", estimated rate"})` : "⚠ every sync bills Apify per review returned"}{typeof syncStatus.monthCostUsd === "number" && ` · $${syncStatus.monthCostUsd.toFixed(2)} this month${syncStatus.monthCostMeasured ? "" : " (estimated)"}`}{typeof syncStatus.apifyCapHeadroomUsd === "number" ? ` · $${syncStatus.apifyCapHeadroomUsd.toFixed(2)} left under your Apify spend cap` : syncStatus.apifyNoCapSet ? " · no Apify spend cap set" : syncStatus.apifyError ? ` · Apify usage unavailable (${syncStatus.apifyError})` : ""}</span>}</footer>
         {toast && <div className="toast" role="status">{toast}</div>}
       </main>
 
@@ -884,6 +1070,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
 
             <h3 className="artists-heading">On the roster ({roster.roster.artists.length})</h3>
             <div className="artists-list">
+              {!roster.roster.artists.length && (
+                <div className="empty-state">Nobody on the roster, so no review will be attributed to an artist. Add a name above, or confirm one of the suggestions.</div>
+              )}
               {roster.roster.artists.map((artist) => (
                 <div className={`artists-row${aliasFor === artist.name ? " expanded" : ""}`} key={`artist-${artist.name}`}>
                   <div>

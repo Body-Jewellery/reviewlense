@@ -103,6 +103,23 @@ export function formatDayInput(date: string) {
   return new Date(start).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: TIME_ZONE });
 }
 
+/**
+ * Today's calendar day in UK time as YYYY-MM-DD.
+ *
+ * `new Date().toISOString().slice(0, 10)` is the UTC day, which is a different
+ * day from just after midnight until 01:00 during BST - long enough for the
+ * calendar's "today" pill and Today button to both select yesterday, and for a
+ * CSV to be stamped with the wrong date.
+ */
+export function dayKeyFor(now: Date) {
+  const formatter = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
+  const parts: Record<string, string> = {};
+  for (const part of formatter.formatToParts(now)) {
+    if (part.type !== "literal") parts[part.type] = part.value;
+  }
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 /** Calendar month key (YYYY-MM) in UK time, for the monthly spend ledger. */
 export function monthKeyFor(now: Date) {
   const formatter = new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, year: "numeric", month: "2-digit" });

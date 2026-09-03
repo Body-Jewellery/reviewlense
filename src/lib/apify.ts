@@ -27,7 +27,52 @@ export type ApifyResult = {
   errors: string[];
   /** Rows the actor returned, which is what Apify bills for. */
   fetched: number;
+  /**
+   * What Apify says the run actually cost, read back from the run object after
+   * the fact. Absent when the lookup itself failed - an absent figure is
+   * reported as unknown, never silently replaced with an estimate.
+   */
+  billedUsd?: number;
+  /**
+   * Rows Apify recorded for the run. This can exceed `fetched`: a run that
+   * billed and then broke in transit returns no rows to us but was still
+   * charged, which used to be recorded as zero spend.
+   */
+  billedItems?: number;
 };
+
+/**
+ * The real cost of the most recent run of this actor.
+ *
+ * The sync endpoint gives the caller no run id - Apify documents only the
+ * pagination headers - and warns that "if the connection breaks, you will not
+ * receive any information about the run and its status". So the run is looked up
+ * afterwards instead: `usageTotalUsd` is documented as "Total cost in USD for
+ * this run. Represents what you actually pay", which is the only figure here
+ * that is a measurement rather than an estimate.
+ *
+ * Called after failures too, because that is exactly the case the ledger used to
+ * miss. Never throws: cost reporting must not turn a good sync into a bad one.
+ */
+export async function lastRunUsage(token: string): Promise<{ billedUsd?: number; billedItems?: number; status?: string }> {
+  try {
+    const response = await fetch(`https://api.apify.com/v2/acts/${ACTOR}/runs?limit=1&desc=true`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    if (!response.ok) return {};
+    const body = await response.json() as { data?: { items?: Array<{ usageTotalUsd?: number; stats?: { ["itemCount"]?: number }; status?: string }> } };
+    const run = body?.data?.items?.[0];
+    if (!run) return {};
+    return {
+      billedUsd: typeof run.usageTotalUsd === "number" ? run.usageTotalUsd : undefined,
+      billedItems: typeof run.stats?.itemCount === "number" ? run.stats.itemCount : undefined,
+      status: run.status,
+    };
+  } catch {
+    return {};
+  }
+}
 
 /**
  * Groups actor output by place id and maps it onto stored review shape.
@@ -138,12 +183,15 @@ export async function fetchApifyReviews(options: {
   };
   if (options.startDate) input.reviewsStartDate = options.startDate;
 
-  const endpoint = `https://api.apify.com/v2/acts/${ACTOR}/run-sync-get-dataset-items?token=${encodeURIComponent(token)}&timeout=300`;
+  // The token used to travel in the query string, where every proxy and access
+  // log on the path records it. Header instead.
+  const timeout = Number(process.env.APIFY_RUN_TIMEOUT_SECONDS) || 300;
+  const endpoint = `https://api.apify.com/v2/acts/${ACTOR}/run-sync-get-dataset-items?timeout=${timeout}`;
   let items: ApifyItem[];
   try {
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify(input),
       cache: "no-store",
     });
@@ -153,8 +201,20 @@ export async function fetchApifyReviews(options: {
     // mapItems - by then the run has been billed and the ledger not yet written.
     if (!Array.isArray(items)) throw new Error(`Apify returned a non-array body: ${JSON.stringify(items).slice(0, 200)}`);
   } catch (error) {
-    return { reviews: [], locations: [], fetched: 0, errors: [error instanceof Error ? error.message : "Apify run failed."] };
+    // The run may well have been billed before the connection broke, so ask
+    // Apify what it charged rather than recording zero and letting the monthly
+    // cap drift above the real figure.
+    const usage = await lastRunUsage(token);
+    const detail = usage.billedUsd !== undefined ? ` Apify billed $${usage.billedUsd} for the attempt.` : " Apify's cost for the attempt could not be read.";
+    return {
+      reviews: [],
+      locations: [],
+      fetched: 0,
+      ...usage,
+      errors: [`${error instanceof Error ? error.message : "Apify run failed."}${detail}`],
+    };
   }
 
-  return mapItems(branches, items);
+  const usage = await lastRunUsage(token);
+  return { ...mapItems(branches, items), ...usage };
 }
