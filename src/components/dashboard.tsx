@@ -375,6 +375,8 @@ export default function Dashboard({ user }: { user: AppUser }) {
     duplicates: number;
     settled: number;
     unevidenced: number;
+    /** A dry run: what applying the seed would add, without applying it. */
+    seedWouldAdd: { artists: number; aliases: number };
   } | null>(null);
 
   const loadPending = useCallback(async () => {
@@ -1325,10 +1327,25 @@ function describeRosterAction(action: string, name: string, into?: string) {
             <div className="seed-panel">
               <div>
                 <b>Roster seed</b>
+                {/*
+                  The panel used to offer both buttons unconditionally, so once
+                  the seed had been applied "Merge the seed in" sat there saying
+                  nothing and doing nothing when pressed - a dead control, which
+                  is the defect class this audit exists to remove. It now states
+                  what pressing it would actually do, and says so plainly when
+                  the answer is nothing.
+                */}
                 <small>
-                  The roster shipped in the app has been rebuilt from the review corpus since this
-                  one was saved. Applying it adds the artists and spellings it found. Merge keeps
-                  everything you have decided; replace does not.
+                  {(() => {
+                    const add = pending?.seedWouldAdd;
+                    if (!add) return "The roster shipped in the app is rebuilt from the review corpus. Applying it adds the artists and spellings it found.";
+                    if (!add.artists && !add.aliases) return "Your roster already has every artist and spelling the shipped seed knows. There is nothing to merge.";
+                    const parts = [
+                      add.artists && `${add.artists} artist${add.artists === 1 ? "" : "s"}`,
+                      add.aliases && `${add.aliases} spelling${add.aliases === 1 ? "" : "s"}`,
+                    ].filter(Boolean).join(" and ");
+                    return `The shipped roster knows ${parts} yours does not. Merging adds them and removes nothing - your artists, spellings, studio scoping and rejected names all stay.`;
+                  })()}
                 </small>
                 {roster.unevidencedTerms && roster.unevidencedTerms.length > 0 && (
                   <small className="seed-warning">
@@ -1340,9 +1357,15 @@ function describeRosterAction(action: string, name: string, into?: string) {
                 )}
               </div>
               <div className="seed-actions">
-                <button className="settings-action" disabled={reseeding} onClick={() => applySeed("merge-seed")}>
-                  {reseeding ? "Applying…" : "Merge the seed in"}
-                </button>
+                {/* Hidden rather than disabled when there is nothing to add: a
+                    greyed button still reads as "something I have not done". */}
+                {(!pending || pending.seedWouldAdd.artists > 0 || pending.seedWouldAdd.aliases > 0) && (
+                  <button className="settings-action" disabled={reseeding} onClick={() => applySeed("merge-seed")}>
+                    {reseeding ? "Applying…" : "Merge the seed in"}
+                  </button>
+                )}
+                {/* Replace stays available whatever the counts say - starting
+                    over is a deliberate choice, not a consequence of drift. */}
                 <button className="text-button danger" disabled={reseeding} onClick={() => applySeed("reseed")}>
                   Replace everything
                 </button>

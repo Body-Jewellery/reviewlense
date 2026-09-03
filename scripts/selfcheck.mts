@@ -1192,4 +1192,41 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(discoverArtists(reviews, both, 1).length, 0, "with every name decided, the badge is empty");
 }
 
+// ---------------------------------------------------------------------------
+// The seed-merge dry run. The button used to be offered unconditionally, so
+// once the seed had been applied it sat there saying nothing and doing nothing
+// when pressed - a dead control, which is the defect class this audit removes.
+// ---------------------------------------------------------------------------
+
+{
+  const { mergeSeed: merge } = await import("../src/lib/artists");
+  const stale = {
+    artists: [{ name: "Gemma", aliases: [], studios: [] }, { name: "Rianna", aliases: [], studios: [] }],
+    blocked: [],
+    distinctPairs: [],
+    updatedAt: null,
+  };
+
+  // A dry run must report something to do, and must not have done it.
+  const dry = merge(stale);
+  assert.ok(dry.addedArtists.length > 0, "a stale roster has artists to gain");
+  assert.ok(dry.addedAliases.length > 0, "and spellings");
+  assert.equal(stale.artists.length, 2, "and the dry run must not mutate the roster it inspected");
+
+  // Once applied, the same dry run must report nothing - that is what lets the
+  // button hide itself rather than lie about having work to do.
+  const after = merge(stale).roster;
+  const second = merge(after);
+  assert.deepEqual(second.addedArtists, [], "nothing left to add");
+  assert.deepEqual(second.addedAliases, [], "nor to alias");
+
+  // A rejected name must not make the button reappear forever: the seed keeps
+  // proposing it, so a naive count would never reach zero and the control would
+  // sit there permanently offering a change it will never make.
+  const withBlock = { ...after, blocked: ["Paige"], artists: after.artists.filter((a) => a.name !== "Paige") };
+  const third = merge(withBlock);
+  assert.deepEqual(third.addedArtists, [], "a blocked name is not counted as pending work");
+  assert.ok(third.skippedBlocked.includes("Paige"), "it is reported as skipped instead");
+}
+
 console.log("selfcheck OK");
