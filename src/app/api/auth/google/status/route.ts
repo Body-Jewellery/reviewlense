@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { appUser } from "@/lib/app-auth";
 import { googleSession } from "@/lib/google-auth";
 
 /**
@@ -15,6 +16,12 @@ import { googleSession } from "@/lib/google-auth";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  // The one route in the app with no guard at all. It reflects only the
+  // caller's own cookie, so the impact was low, but default-deny has to mean
+  // every route: a session, not the admin role, because the dashboard polls
+  // this for every signed-in member and a 403 would be a console error each
+  // time they load it.
+  if (!(await appUser())) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   const session = await googleSession();
   return NextResponse.json({ connected: Boolean(session) });
 }

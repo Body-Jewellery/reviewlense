@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { appUser } from "@/lib/app-auth";
 import { readWorkspace } from "@/lib/store";
-import { aliasSuggestions, discoverArtists, duplicateSuggestions, readRoster, studioBreakdown, writeRoster } from "@/lib/artists";
+import { DEFAULT_ROSTER, aliasSuggestions, discoverArtists, duplicateSuggestions, mergeSeed, readRoster, studioBreakdown, unevidencedTerms, writeRoster } from "@/lib/artists";
 import type { Roster } from "@/lib/artists";
 
 /**
@@ -46,6 +46,17 @@ function payload(roster: Roster, minCount = 2) {
     // Where each artist's name actually shows up, so scoping is a decision made
     // against evidence rather than a rule applied blindly.
     studioUsage: studioBreakdown(reviews, roster),
+    /**
+     * Roster terms that occur in ZERO stored reviews, so they cannot ever match
+     * anything. Surfaced rather than deleted, because "absent from 465 reviews"
+     * is strong evidence a spelling was invented but is not proof it will never
+     * be used - a new review could spell a real nickname that way tomorrow.
+     *
+     * This list exists because four aliases in the original seed - Izzie, Izzi,
+     * Issy and Hanna - were invented outright, and a live roster saved before
+     * they were removed is still carrying them.
+     */
+    unevidencedTerms: unevidencedTerms(roster, reviews),
     knownStudios: [...new Set(readWorkspace().locations.map((l) => l.name))],
   };
 }
@@ -64,6 +75,48 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null) as { action?: string; name?: string; alias?: string; into?: string; studios?: string[] } | null;
   const action = body?.action;
   const name = body?.name?.trim();
+
+  /**
+   * The two seed-application actions, which are the only ones that do not take a
+   * name, so they are handled before the name check below.
+   *
+   * They exist because of a gap that made every seed improvement invisible to a
+   * live install. `readRoster` consults DEFAULT_ROSTER only when artists.json is
+   * absent, so once the volume has a roster - which it has had for weeks - a
+   * regenerated seed reaches nobody. The owner was still being offered
+   * "Rhianna", "Federila" and "Rok" as new names when all three are already
+   * evidenced aliases in the current seed. Shipping the seed is a code change;
+   * applying it is a data change, and only the owner can authorise that.
+   */
+  if (action === "merge-seed" || action === "reseed") {
+    const before = readRoster();
+    if (action === "reseed") {
+      // Destructive: everything the owner curated is discarded. Offered because
+      // a roster built from a broken extractor can be worse than starting over.
+      writeRoster(structuredClone(DEFAULT_ROSTER));
+      const after = readRoster();
+      return NextResponse.json({
+        ...payload(after),
+        applied: {
+          mode: "reseed",
+          artistsBefore: before.artists.length,
+          artistsAfter: after.artists.length,
+          discardedArtists: before.artists.filter((a) => !DEFAULT_ROSTER.artists.some((d) => d.name.toLowerCase() === a.name.toLowerCase())).map((a) => a.name),
+          discardedBlocked: before.blocked,
+        },
+      });
+    }
+
+    // Additive, and the one to recommend. The rules live in mergeSeed so the
+    // self-check exercises the same code this route runs.
+    const merged = mergeSeed(before);
+    writeRoster(merged.roster);
+    return NextResponse.json({
+      ...payload(readRoster()),
+      applied: { mode: "merge-seed", ...merged, roster: undefined },
+    });
+  }
+
   if (!action || !name) return NextResponse.json({ error: "An action and a name are required." }, { status: 400 });
 
   const roster = readRoster();

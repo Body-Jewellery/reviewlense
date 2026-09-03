@@ -45,6 +45,131 @@ export function sessionCookieOptions() {
   };
 }
 
+/**
+ * Same-origin gate for state-changing requests. `sameSite: "lax"` already stops
+ * a cross-site POST carrying the session cookie, but it deliberately does NOT
+ * stop a cross-site *top-level navigation*, so `GET /api/auth/google` - which
+ * mints OAuth state and starts a redirect - was triggerable by any page on the
+ * internet linking to it.
+ *
+ * Two signals, most trustworthy first:
+ *  - `Sec-Fetch-Site`, set by the browser and unforgeable by page script. It is
+ *    the only one that catches that navigation case, which sends no `Origin`.
+ *  - `Origin` compared against the host the request actually arrived on
+ *    (`x-forwarded-host` behind Railway's proxy, else `Host`).
+ *
+ * Neither header present means the caller is not a browser - curl, the cron
+ * job, a health check - and is allowed: CSRF needs a browser to attach the
+ * cookie, and refusing here would break every non-browser client instead.
+ * `same-site` is deliberately NOT accepted: a sibling subdomain on
+ * `up.railway.app` is not us.
+ *
+ * Exported for every other mutating route to adopt - it takes a plain
+ * `Request`, so it works in a route handler, a server action or the proxy.
+ */
+export function isSameOrigin(request: Request) {
+  const site = request.headers.get("sec-fetch-site");
+  // "none" is a user-initiated load: address bar, bookmark, or a link the user
+  // opened themselves in a new tab. A cross-site page cannot produce it.
+  if (site) return site === "same-origin" || site === "none";
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+  const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  try {
+    return Boolean(host) && new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Railway terminates TLS at its edge and sets `x-forwarded-for`, so the first
+ * entry is the client. Locally there is no proxy and no header, so every caller
+ * buckets together as "unknown" - correct for a dev machine, and the honest
+ * failure mode behind a proxy that strips the header.
+ *
+ * The header is spoofable by anyone talking to the origin directly. That only
+ * lets an attacker dodge their own IP bucket; the per-email limit below still
+ * applies, which is why there are two keys and not one.
+ */
+export function clientIp(request: Request) {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0].trim();
+  return forwarded || request.headers.get("x-real-ip") || "unknown";
+}
+
+/** Failures inside this window count towards a lockout; older ones are forgotten. */
+export const LOGIN_WINDOW_MS = Number(process.env.LOGIN_WINDOW_MINUTES) * 60_000 || 15 * 60_000;
+/** Failures per email before that account is refused for the rest of the window. */
+export const LOGIN_MAX_FAILURES = Number(process.env.LOGIN_MAX_FAILURES) || 5;
+/** Failures per client IP, across all accounts, before that client is refused. */
+export const LOGIN_MAX_FAILURES_PER_IP = Number(process.env.LOGIN_MAX_FAILURES_PER_IP) || 20;
+
+/**
+ * Sliding window of failed-login timestamps, keyed twice: `e:<email>` protects
+ * one account, `i:<ip>` protects every account from one sprayer.
+ *
+ * Storing timestamps rather than a counter is what makes it decay. The previous
+ * version kept `{ count, lockedUntil }` and never reset the count, so one wrong
+ * password every 15 minutes kept a real account locked out permanently - a
+ * targeted denial of service against the owner, from an unauthenticated caller.
+ *
+ * ponytail: in-process, so a restart clears it and a second Railway instance
+ * would keep its own copy. There is no Redis here and one container is the whole
+ * deployment. It is a speed bump against online guessing, not a bouncer - the
+ * real defence is the scrypt cost below and a long ADMIN_PASSWORD. Move the map
+ * to the JSON store on /data if this ever runs more than one instance.
+ * The sweep is O(keys) per attempt, bounded at MAX_TRACKED_KEYS.
+ */
+const failures = new Map<string, number[]>();
+
+/** Bound on the map: a sprayer would otherwise mint a key per address, forever. */
+const MAX_TRACKED_KEYS = 5000;
+
+function prune(now: number) {
+  for (const [key, times] of failures) {
+    const live = times.filter((time) => now - time < LOGIN_WINDOW_MS);
+    if (live.length) failures.set(key, live);
+    else failures.delete(key);
+  }
+}
+
+/** Milliseconds to wait before another attempt is accepted; 0 when allowed. */
+export function loginRetryAfterMs(email: string, ip: string, now = Date.now()) {
+  prune(now);
+  const wait = (key: string, limit: number) => {
+    const times = failures.get(key);
+    if (!times || times.length < limit) return 0;
+    // At the limit: wait until the failure that put us there leaves the window.
+    return LOGIN_WINDOW_MS - (now - times[times.length - limit]);
+  };
+  return Math.max(wait(`e:${email}`, LOGIN_MAX_FAILURES), wait(`i:${ip}`, LOGIN_MAX_FAILURES_PER_IP));
+}
+
+export function recordLoginFailure(email: string, ip: string, now = Date.now()) {
+  prune(now);
+  for (const key of [`e:${email}`, `i:${ip}`]) {
+    failures.set(key, [...(failures.get(key) || []), now]);
+  }
+  if (failures.size > MAX_TRACKED_KEYS) {
+    // Pruning only drops keys that have aged out. Under a flood nothing has, so
+    // shed the least recently active instead of growing without bound.
+    const stale = [...failures.entries()]
+      .sort((a, b) => a[1][a[1].length - 1] - b[1][b[1].length - 1])
+      .slice(0, failures.size - MAX_TRACKED_KEYS);
+    for (const [key] of stale) failures.delete(key);
+  }
+}
+
+/** A correct password clears that account. The IP bucket stands: it is not the account's to clear. */
+export function clearLoginFailures(email: string) {
+  failures.delete(`e:${email}`);
+}
+
+/** Test hook: proves the map is pruned rather than growing for the process's lifetime. */
+export function trackedLoginKeys() {
+  return failures.size;
+}
+
 /** Derivation and the production guard both live in session-key.ts. */
 const key = sessionKey;
 
@@ -97,10 +222,61 @@ export async function appUser(): Promise<AppUser | null> {
 
 const usersFile = () => path.join(process.env.DATA_DIR || ".data", "users.json");
 
+/**
+ * scrypt parameters. These used to be Node's defaults, taken implicitly: a
+ * stored hash recorded nothing about how it was made, so the cost could never
+ * be raised without invalidating every password on the volume.
+ *
+ * Now the parameters are written into the hash and read back for verification,
+ * which makes the cost a dial. `SCRYPT_COST` is N and must be a power of two.
+ *
+ * ponytail: 2^15 by default - 33MB and ~60ms per hash on Railway's shared CPU,
+ * twice Node's default. OWASP's cheat sheet asks for 2^17, which is ~1s and
+ * 134MB here, and `scryptSync` blocks the event loop: at 2^17 a handful of
+ * logins stalls the whole dashboard, so raising it is a self-inflicted denial
+ * of service on one small container. Raise SCRYPT_COST when the login path moves
+ * off the request thread (`crypto.scrypt` + a queue), not before.
+ */
+const SCRYPT_R = 8;
+const SCRYPT_P = 1;
+const SCRYPT_KEYLEN = 64;
+const scryptCost = () => Number(process.env.SCRYPT_COST) || 32768;
+
+/** Node's default maxmem is 32MB, which N=2^15 already exceeds. Derive it instead. */
+function derive(password: string, salt: string, N: number, r: number, p: number) {
+  return crypto.scryptSync(password, salt, SCRYPT_KEYLEN, { N, r, p, maxmem: 256 * N * r + 1024 * 1024 }).toString("hex");
+}
+
+type StoredHash = { N: number; r: number; p: number; salt: string; hash: string; legacy: boolean };
+
+/**
+ * Two formats, and the old one must keep working - the live users.json is full
+ * of it and getting this wrong locks everyone out of the dashboard.
+ *
+ *   legacy  `<salt>:<hash>`                       scryptSync(pw, salt, 64), Node's defaults
+ *   current `scrypt:<N>:<r>:<p>:<salt>:<hash>`
+ */
+function parseHash(stored: string): StoredHash | null {
+  const parts = stored.split(":");
+  if (parts.length === 2 && parts[0] && parts[1]) return { N: 16384, r: 8, p: 1, salt: parts[0], hash: parts[1], legacy: true };
+  if (parts.length === 6 && parts[0] === "scrypt") {
+    const [, N, r, p, salt, hash] = parts;
+    if (!salt || !hash) return null;
+    return { N: Number(N), r: Number(r), p: Number(p), salt, hash, legacy: false };
+  }
+  return null;
+}
+
 function hashPassword(password: string) {
   const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${hash}`;
+  const N = scryptCost();
+  return `scrypt:${N}:${SCRYPT_R}:${SCRYPT_P}:${salt}:${derive(password, salt, N, SCRYPT_R, SCRYPT_P)}`;
+}
+
+/** True when the stored hash was made with anything other than today's parameters. */
+function needsRehash(stored: string) {
+  const parsed = parseHash(stored);
+  return !parsed || parsed.legacy || parsed.N !== scryptCost() || parsed.r !== SCRYPT_R || parsed.p !== SCRYPT_P;
 }
 
 /**
@@ -116,11 +292,12 @@ function setCredential<T extends { hash: string; passwordChangedAt?: number }>(u
 }
 
 function verifyPassword(password: string, stored: string) {
-  const [salt, hash] = stored.split(":");
-  if (!salt || !hash) return false;
-  const test = crypto.scryptSync(password, salt, 64).toString("hex");
+  const parsed = parseHash(stored);
+  if (!parsed) return false;
   try {
-    return crypto.timingSafeEqual(Buffer.from(test), Buffer.from(hash));
+    // Verified with the parameters the hash was written with, never today's.
+    const test = derive(password, parsed.salt, parsed.N, parsed.r, parsed.p);
+    return crypto.timingSafeEqual(Buffer.from(test), Buffer.from(parsed.hash));
   } catch {
     return false;
   }
@@ -159,7 +336,13 @@ export function ensureAdmin() {
   // The password reconciliation below costs one synchronous scrypt per admin, so
   // a burst of failed logins would stall the whole app. That part is memoised;
   // reading a five-row JSON file is not worth memoising.
-  const configKey = JSON.stringify([process.env.ADMIN_EMAILS, process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD]);
+  // Digested, not stored. The memo only ever needs "same config as last time",
+  // and the plaintext version of this string kept ADMIN_PASSWORD alive in the
+  // process for its whole lifetime - readable in a heap dump or a core file.
+  const configKey = crypto
+    .createHash("sha256")
+    .update(JSON.stringify([process.env.ADMIN_EMAILS, process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD]))
+    .digest("hex");
   if (!missing && reconciledFor === configKey) return;
   reconciledFor = configKey;
 
@@ -200,6 +383,20 @@ export function findUser(email: string) {
 /** Hashed once at startup so an unknown email costs the same scrypt as a known one. */
 const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString("hex"));
 
+/**
+ * Rewrites a hash under today's parameters. Deliberately NOT via
+ * `setCredential`: this is the one credential write that must not stamp
+ * `passwordChangedAt`, because the password has not changed. Stamping it would
+ * make a routine cost bump silently sign the user out of every other device.
+ */
+function upgradeHash(email: string, password: string) {
+  const users = readUsers();
+  const user = users.find((entry) => entry.email.toLowerCase() === email.toLowerCase());
+  if (!user) return;
+  user.hash = hashPassword(password);
+  writeUsers(users);
+}
+
 export function authenticate(email: string, password: string): AppUser | null {
   ensureAdmin();
   const user = findUser(email);
@@ -207,14 +404,38 @@ export function authenticate(email: string, password: string): AppUser | null {
   // the response measurably faster and leaked which addresses have accounts.
   const ok = verifyPassword(password, user?.hash ?? DUMMY_HASH);
   if (!user || !ok) return null;
+  // A successful login is the only moment the plaintext exists, so it is the
+  // only place an old hash can be upgraded. A read-only volume must not turn a
+  // valid password into a failed login, hence the swallow.
+  if (needsRehash(user.hash)) {
+    try {
+      upgradeHash(user.email, password);
+    } catch {
+      // Best effort: the login stands either way, and the next one retries.
+    }
+  }
   return { email: user.email, role: isAdminEmail(user.email) ? "admin" : "member" };
 }
 
-/** Admin-driven reset. There is no self-service flow: no mail is configured. */
+/**
+ * Admin-driven reset for member accounts. There is no self-service flow: no
+ * mail is configured.
+ *
+ * Admins are refused, the same rule `removeUser` already applies. All admins
+ * are peers, so "any admin may reset any admin" means any one of them can lock
+ * the owner out of their own dashboard, and the reset button is hidden for
+ * admin rows in the UI anyway - allowing it only through the API surprises.
+ * An admin password is rotated where it is authoritative: `ADMIN_PASSWORD` in
+ * the environment, which `ensureAdmin()` reconciles on the next request. That
+ * path also covers the compromised-password case, and unlike this one it cannot
+ * be driven by whoever stole the session.
+ */
 export function setPassword(email: string, password: string) {
+  const normalized = email.trim().toLowerCase();
+  if (isAdminEmail(normalized)) throw new Error("Rotate ADMIN_PASSWORD to change an admin password.");
   if (!password || password.length < MIN_PASSWORD_LENGTH) throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
   const users = readUsers();
-  const user = users.find((entry) => entry.email.toLowerCase() === email.trim().toLowerCase());
+  const user = users.find((entry) => entry.email.toLowerCase() === normalized);
   if (!user) throw new Error("No account with that email.");
   setCredential(user, password);
   writeUsers(users);

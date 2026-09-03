@@ -60,9 +60,31 @@ export type SentimentRules = {
   textDecidesAtOrBelow: number;
 };
 
+/**
+ * What the dashboard shows before anyone touches a control.
+ *
+ * The landing filter was hardcoded to "Priority", defined as five stars AND an
+ * artist named. That is a reasonable shortlist and a terrible default: it
+ * structurally excludes every 1- and 2-star review, so the owner lands on a
+ * screen that cannot show them a complaint. The default is now theirs, and the
+ * shipped one is "All reviews" - the only value that hides nothing.
+ *
+ * The window default lived in one browser's localStorage, so it was not a
+ * workspace default at all; a new member got 60 days whatever the owner chose.
+ */
+export type ViewDefaults = {
+  /** "All reviews" | "Priority" | "Positive" | "Neutral" | "Negative" */
+  defaultFilter: string;
+  /** Rolling days for every time window. 0 means all time. */
+  defaultWindowDays: number;
+};
+
+export const FILTERS = ["All reviews", "Priority", "Positive", "Neutral", "Negative"] as const;
+
 export type Settings = {
   topics: TopicRule[];
   sentiment: SentimentRules;
+  view: ViewDefaults;
   /**
    * Per-review sentiment corrections, keyed by review id. The escape hatch that
    * did not exist: a misclassified review was only fixable by a code deploy.
@@ -101,6 +123,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // texted reviews (0 verdicts changed) and against the self-check's synthetic
   // 3- and 4-star cases, which is where a single-mode version came apart.
   sentiment: { negativeAtOrBelow: 2, positiveAtOrAbove: 5, textDecidesAtOrBelow: 3 },
+  // Not "Priority": that default hid every 1- and 2-star review from the
+  // landing screen, which is the opposite of what a review dashboard is for.
+  view: { defaultFilter: "All reviews", defaultWindowDays: 60 },
   overrides: {},
   rewardShortlist: [],
   updatedAt: null,
@@ -151,6 +176,12 @@ export function readSettings(): Settings {
         negativeAtOrBelow: numberIn(sentiment?.negativeAtOrBelow, 0, 5, DEFAULT_SETTINGS.sentiment.negativeAtOrBelow),
         positiveAtOrAbove: numberIn(sentiment?.positiveAtOrAbove, 1, 6, DEFAULT_SETTINGS.sentiment.positiveAtOrAbove),
         textDecidesAtOrBelow: numberIn(sentiment?.textDecidesAtOrBelow, 0, 5, DEFAULT_SETTINGS.sentiment.textDecidesAtOrBelow),
+      },
+      view: {
+        defaultFilter: FILTERS.includes(parsed.view?.defaultFilter as (typeof FILTERS)[number])
+          ? (parsed.view!.defaultFilter as string)
+          : DEFAULT_SETTINGS.view.defaultFilter,
+        defaultWindowDays: numberIn(parsed.view?.defaultWindowDays, 0, 3650, DEFAULT_SETTINGS.view.defaultWindowDays),
       },
       overrides,
       rewardShortlist: cleanStrings(parsed.rewardShortlist),

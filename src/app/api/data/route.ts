@@ -46,6 +46,9 @@ export async function GET() {
     topics: settings.topics.map((topic) => topic.name),
     rewardShortlist: settings.rewardShortlist,
     sentimentRules: settings.sentiment,
+    // The workspace's own landing filter and time window, so a new member sees
+    // what the owner chose rather than what one browser remembered.
+    view: settings.view,
     overriddenIds: Object.keys(settings.overrides),
   });
 }

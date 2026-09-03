@@ -3,6 +3,14 @@ import { appUser, sessionCookieOptions } from "@/lib/app-auth";
 import { callbackUrl, encryptSession, SESSION_COOKIE, STATE_COOKIE } from "@/lib/google-auth";
 import { cookies } from "next/headers";
 
+/**
+ * Deliberately NOT behind `isSameOrigin`, unlike every other state-changing
+ * route here: this one arrives as a cross-site top-level redirect from
+ * accounts.google.com, so a same-origin gate would reject the flow it exists to
+ * finish. Its CSRF defence is the `state` value below, minted in
+ * /api/auth/google and compared against the httpOnly cookie set at the same
+ * moment - a cross-site caller cannot know or set either.
+ */
 export async function GET(request: Request) {
   const url = new URL(request.url);
   if ((await appUser())?.role !== "admin") return NextResponse.redirect(new URL("/login", url.origin));

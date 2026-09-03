@@ -48,6 +48,21 @@ export function monthlyBudget() {
 }
 
 /**
+ * Per-place review ceilings. Here rather than at the three call sites that used
+ * to spell them out, because these numbers are load-bearing in two directions at
+ * once: the gate projects the spend from them and the actor is *sent* them. A
+ * copy that drifts means the gate protects a different run than the one that
+ * runs. `|| n` not `??`: a blanked Railway variable gives Number("") === 0.
+ */
+export function routineMaxReviews() {
+  return Number(process.env.APIFY_MAX_REVIEWS) || 50;
+}
+
+export function backfillMaxReviews() {
+  return Number(process.env.APIFY_BACKFILL_MAX) || 5000;
+}
+
+/**
  * True when this process looks deployed. NODE_ENV alone is not enough: Next
  * preserves an explicitly-set value, so a host with NODE_ENV=development would
  * skip every production guard.
@@ -84,6 +99,21 @@ function usableTime(value: unknown): string | null {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null;
 }
 
+/**
+ * How far a ledger timestamp may sit in the future before it is treated as
+ * corruption rather than as clock skew. Both timestamps are written from this
+ * process's own `new Date()`, so anything meaningfully ahead of now is either a
+ * host clock that jumped or a hand-edited file.
+ */
+function skewToleranceHours() {
+  return Number(process.env.SYNC_CLOCK_SKEW_TOLERANCE_HOURS) || 1;
+}
+
+/** Positive when the timestamp claims to be in the future. 0 when absent. */
+function hoursAhead(value: string | null, now: Date) {
+  return value ? (Date.parse(value) - now.getTime()) / 3600000 : 0;
+}
+
 /** UK calendar month, so the spend period matches the business's own month. */
 export function monthKey(now: Date) {
   return monthKeyFor(now);
@@ -116,6 +146,27 @@ export function readLedger(now = new Date()): UsageLedger {
   // Normalising to null here makes the callers below decide deliberately.
   ledger.lastRunAt = usableTime(ledger.lastRunAt);
   ledger.lastSuccessAt = usableTime(ledger.lastSuccessAt);
+
+  // M17. A future-dated lastRunAt has no upper bound on the block it causes: the
+  // interval gate reads a negative elapsed, calls it "just ran", and keeps
+  // calling it that until real time catches up - years, for a clock that jumped
+  // to 2030. Discard it instead and say so. Discarding fails OPEN on the
+  // interval, which is deliberate and self-healing: the monthly budget still
+  // applies, and the first run rewrites lastRunAt to a real value, so the gate
+  // works again from then on. Blocking never repairs itself.
+  const tolerance = skewToleranceHours();
+  const runAhead = hoursAhead(ledger.lastRunAt, now);
+  if (runAhead > tolerance) {
+    console.warn(`[sync-budget] lastRunAt ${ledger.lastRunAt} is ${Math.round(runAhead)}h in the FUTURE (tolerance ${tolerance}h). Treating it as absent, so the minimum-interval gate is off until the next run rewrites it. Check the host clock and ${file()}.`);
+    ledger.lastRunAt = null;
+  }
+  // lastSuccessAt is only warned about, never discarded: reviewsStartDate already
+  // clamps it to today, so a future value costs one cheap same-day window,
+  // whereas null there means the full history - the most expensive run there is.
+  const successAhead = hoursAhead(ledger.lastSuccessAt, now);
+  if (successAhead > tolerance) {
+    console.warn(`[sync-budget] lastSuccessAt ${ledger.lastSuccessAt} is ${Math.round(successAhead)}h in the FUTURE (tolerance ${tolerance}h). Kept - the start date is clamped to today - but new reviews will be missed until it passes. Check the host clock and ${file()}.`);
+  }
   if (ledger.month !== monthKey(now)) {
     // New month: zero the spend counters but keep the timestamps, or the next
     // run would refetch the whole history from a null start date.
@@ -132,8 +183,33 @@ export function estimatedCost(reviews: number) {
   return Math.round((reviews / 1000) * COST_PER_1K * 10000) / 10000;
 }
 
+/**
+ * The forced-run acknowledgement (M11). Present on an ALLOWED gate, which is the
+ * one asymmetry in this type: a forced run inside the minimum interval is a
+ * legitimate thing to want, so the gate does not refuse it - but it must not
+ * bill silently either. An HTTP caller that sees this MUST NOT spend; it returns
+ * 428 with these numbers and waits for `confirm=1`.
+ *
+ * ponytail: one caller (src/app/api/sync/route.ts), so an advisory field is
+ * enough. If a second caller of checkGate ever appears, make it a third arm of
+ * the union so ignoring it stops compiling.
+ */
+export type ForcedRunConfirmation = {
+  required: true;
+  /** Query parameter that acknowledges the cost and lets the run proceed. */
+  acknowledgeParam: "confirm=1";
+  reason: string;
+  lastRunAt: string;
+  hoursSinceLastRun: number;
+  minIntervalHours: number;
+  /** Ceiling this run could return, from the caller's own projection. */
+  projectedReviews: number;
+  /** What that ceiling costs at the current rate. 0 when no projection was given. */
+  estimatedCostUsd: number;
+};
+
 export type Gate =
-  | { allowed: true; ledger: UsageLedger }
+  | { allowed: true; ledger: UsageLedger; confirm?: ForcedRunConfirmation }
   | { allowed: false; status: number; reason: string; ledger: UsageLedger };
 
 /**
@@ -141,7 +217,7 @@ export type Gate =
  * to the scheduled job, a manual dashboard click and a stray curl alike, rather
  * than living in one caller that can be bypassed.
  */
-export function checkGate(options: { force?: boolean; now?: Date; projectedReviews?: number } = {}): Gate {
+export function checkGate(options: { force?: boolean; now?: Date; projectedReviews?: number; acknowledged?: boolean } = {}): Gate {
   const now = options.now || new Date();
   const ledger = readLedger(now);
 
@@ -181,24 +257,53 @@ export function checkGate(options: { force?: boolean; now?: Date; projectedRevie
     };
   }
 
+  // Number(x) || default, not ??: a blanked variable in the Railway UI gives
+  // Number("") === 0, which would silently disable the gate.
+  const minHours = Number(process.env.SYNC_MIN_INTERVAL_HOURS) || 168;
+  // readLedger has already discarded an unparseable value and anything more than
+  // the skew tolerance in the future, so this parses and cannot be wildly
+  // negative. Clamped at 0 anyway: a timestamp a few minutes ahead of this clock
+  // is ordinary skew, and a negative elapsed used to leak into `wait` below and
+  // print "next run in about 8760000h" (M17).
+  // Infinity, not null, for "never run": it is the honest elapsed time and it
+  // keeps every comparison below a plain number comparison.
+  const elapsedHours = ledger.lastRunAt ? Math.max(0, (now.getTime() - Date.parse(ledger.lastRunAt)) / 3600000) : Infinity;
+  const insideInterval = elapsedHours < minHours;
+
   // force covers the deliberate backfill and a manual "sync now" click.
-  if (!options.force && ledger.lastRunAt) {
-    // Number(x) || default, not ??: a blanked variable in the Railway UI gives
-    // Number("") === 0, which would silently disable the gate.
-    const minHours = Number(process.env.SYNC_MIN_INTERVAL_HOURS) || 168;
-    // readLedger has already discarded an unparseable value, so this always
-    // parses. A future-dated timestamp gives a negative elapsed, which must
-    // count as "just ran" rather than blocking every sync forever.
-    const elapsedHours = (now.getTime() - Date.parse(ledger.lastRunAt)) / 3600000;
-    if (elapsedHours < 0 || elapsedHours < minHours) {
-      const wait = Math.ceil(minHours - elapsedHours);
-      return {
-        allowed: false,
-        status: 425,
-        reason: `Last sync was ${Math.floor(elapsedHours)}h ago and SYNC_MIN_INTERVAL_HOURS is ${minHours}. Next run in about ${wait}h.`,
-        ledger,
-      };
-    }
+  if (!options.force && insideInterval) {
+    const wait = Math.ceil(minHours - elapsedHours);
+    return {
+      allowed: false,
+      status: 425,
+      reason: `Last sync was ${Math.floor(elapsedHours)}h ago and SYNC_MIN_INTERVAL_HOURS is ${minHours}. Next run in about ${wait}h.`,
+      ledger,
+    };
+  }
+
+  // M11. The dashboard sends force=1 on every click, so the interval never
+  // applied to a human - and a page refresh clears the client's own "syncing"
+  // flag, so repeated clicks each started a billed run with no brake and no
+  // feedback. A deliberate click should still work, so this does not refuse it:
+  // it hands the caller the two facts needed to ask first - how recently the
+  // last run was and what this one could cost - and requires confirm=1.
+  if (options.force && insideInterval && !options.acknowledged && ledger.lastRunAt) {
+    const projectedReviews = Number(options.projectedReviews) || 0;
+    const hoursSinceLastRun = Math.round(elapsedHours * 10) / 10;
+    return {
+      allowed: true,
+      ledger,
+      confirm: {
+        required: true,
+        acknowledgeParam: "confirm=1",
+        reason: `A sync ran ${hoursSinceLastRun}h ago and SYNC_MIN_INTERVAL_HOURS is ${minHours}. This run could return up to ${projectedReviews} reviews (about $${estimatedCost(projectedReviews)}), and Apify bills per review returned. Repeat with confirm=1 to spend it anyway.`,
+        lastRunAt: ledger.lastRunAt,
+        hoursSinceLastRun,
+        minIntervalHours: minHours,
+        projectedReviews,
+        estimatedCostUsd: estimatedCost(projectedReviews),
+      },
+    };
   }
 
   return { allowed: true, ledger };

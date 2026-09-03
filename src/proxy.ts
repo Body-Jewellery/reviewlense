@@ -25,12 +25,16 @@ import { APP_COOKIE } from "@/lib/app-auth";
 const PUBLIC_PATHS = [
   "/login",
   "/api/auth/login",
+  // Clearing a cookie must work with an expired or already-revoked session.
+  // Protected by the same-origin check in the route, not by a session.
   "/api/auth/logout",
-  // The Google OAuth round trip: the callback arrives from Google's redirect
-  // and carries its own signed state cookie, checked in the route itself.
-  "/api/auth/google",
+  // Only the callback. It arrives as Google's cross-site redirect and carries
+  // its own state cookie, checked in the route itself.
+  //
+  // Note the prefix matching below: listing "/api/auth/google" here made the
+  // whole subtree public, including /status - which had no guard of its own -
+  // and the flow initiator, which only a signed-in admin ever needs.
   "/api/auth/google/callback",
-  "/api/auth/google/status",
   // The scheduled sync authenticates with CRON_SECRET, timing-safe, in-route.
   "/api/sync",
 ];

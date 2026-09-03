@@ -22,9 +22,36 @@ const WINDOW_OPTIONS: Array<{ days: number; label: string; short: string }> = [
   { days: CUSTOM_DAYS, label: "a custom range", short: "Custom" },
 ];
 
+/**
+ * The filter names, in the order the row renders them.
+ *
+ * Deliberately a copy of `FILTERS` in `src/lib/settings.ts` and not an import:
+ * that module reads the volume with `node:fs`, so importing it into a client
+ * component drags Node built-ins into the browser bundle. The server validates
+ * `view.defaultFilter` against its own copy, so a drift between the two
+ * degrades to the shipped default rather than to a filter that hides reviews.
+ */
+const FILTERS = ["All reviews", "Priority", "Positive", "Neutral", "Negative"];
+
+/** What the dashboard shows before anyone chooses. Sent by /api/data. */
+type ViewDefaults = { defaultFilter: string; defaultWindowDays: number };
+
+/**
+ * Used only until `/api/data` answers, or if an older server has no `view`.
+ *
+ * Not "Priority": that filter is `rating === 5 && an artist named`, so it
+ * structurally excludes every 1- and 2-star review and the owner landed on a
+ * screen that could not show them a complaint. These values match
+ * `DEFAULT_SETTINGS.view` in settings.ts, which is where the default now lives.
+ */
+const FALLBACK_VIEW: ViewDefaults = { defaultFilter: "All reviews", defaultWindowDays: 60 };
+
 /** A preset (days) or an explicit range. from/to are yyyy-mm-dd, as <input type="date"> gives. */
 type WindowState = { days: number; from: string; to: string };
-const DEFAULT_WINDOW: WindowState = { days: 60, from: "", to: "" };
+const windowOf = (days: number): WindowState => ({ days, from: "", to: "" });
+/** localStorage keys for the per-browser override of each panel's window. */
+const WINDOW_KEYS = { pulse: "reviewlens-window", artist: "reviewlens-artist-window", rank: "reviewlens-rank-window" } as const;
+type WindowPanel = keyof typeof WINDOW_KEYS;
 const OPEN_END = Number.MAX_SAFE_INTEGER;
 const DAY_MS = 86400000;
 
@@ -61,13 +88,37 @@ function windowRange(state: WindowState, nowMs: number) {
     };
   }
   if (!state.days || !nowMs) return { from: 0, to: OPEN_END };
-  return { from: nowMs - state.days * DAY_MS, to: OPEN_END };
+  // N London calendar days ending today, inclusive - not "now minus N x 24h".
+  // The clock is floored to the hour, so the rolling version started "last 7
+  // days" at an arbitrary hour of the eighth day back, and the span moved by an
+  // hour at each DST change: 29 Mar 2026 is a 23-hour day in London and 25 Oct
+  // 2026 a 25-hour one. zonedDayStart resolves both.
+  const start = zonedDayStart(shiftDayKey(dayKeyFor(new Date(nowMs)), -(state.days - 1)));
+  return { from: Number.isNaN(start) ? 0 : start, to: OPEN_END };
+}
+
+/**
+ * A yyyy-mm-dd label shifted by whole calendar days.
+ *
+ * Naive UTC arithmetic, deliberately: a label carries no instant, so this is
+ * calendar counting and not a duration. The London resolution happens in
+ * zonedDayStart, which is the only place that turns a label into a moment.
+ */
+function shiftDayKey(key: string, deltaDays: number) {
+  const at = Date.parse(`${key}T00:00:00Z`);
+  if (Number.isNaN(at)) return key;
+  return new Date(at + deltaDays * DAY_MS).toISOString().slice(0, 10);
 }
 
 const shortDate = formatDayInput;
 
 function windowLabelFor(state: WindowState) {
-  if (state.days !== CUSTOM_DAYS) return WINDOW_OPTIONS.find((option) => option.days === state.days)?.label || "all time";
+  if (state.days !== CUSTOM_DAYS) {
+    // A workspace default can be any number of days, so an unmatched value is
+    // labelled from the number rather than silently read as "all time".
+    const preset = WINDOW_OPTIONS.find((option) => option.days === state.days);
+    return preset?.label || (state.days ? `last ${state.days} days` : "all time");
+  }
   if (state.from && state.to) return `${shortDate(state.from)} – ${shortDate(state.to)}`;
   if (state.from) return `since ${shortDate(state.from)}`;
   if (state.to) return `up to ${shortDate(state.to)}`;
@@ -142,11 +193,10 @@ type Review = {
  * beats a populated one that is lying.
  */
 
-const defaultStudios = [
-  { name: "All studios", count: 0, tone: "all" },
-];
-
 type Studio = { name: string; count: number; tone: string; business?: string; url?: string; averageRating?: number };
+
+/** The "everything" row at the top of the sidebar list. Its figures are summed. */
+const ALL_STUDIOS: Studio = { name: "All studios", count: 0, tone: "all" };
 
 /**
  * Artist names are matched server-side against the admin-managed roster and
@@ -275,7 +325,14 @@ function Stars({ rating }: { rating: number }) {
 export default function Dashboard({ user }: { user: AppUser }) {
   const router = useRouter();
   const [activeStudio, setActiveStudio] = useState("All studios");
-  const [activeFilter, setActiveFilter] = useState("Priority");
+  /**
+   * The landing filter. Seeded from the workspace default the first time
+   * /api/data answers, and left alone after that: the flag below records that
+   * the person driving has chosen, and their choice outranks a default that
+   * arrives a moment later.
+   */
+  const [activeFilter, setActiveFilter] = useState(FALLBACK_VIEW.defaultFilter);
+  const filterTouched = useRef(false);
   const [showConnect, setShowConnect] = useState(false);
   const [showNotice, setShowNotice] = useState(true);
   const [toast, setToast] = useState("");
@@ -286,7 +343,10 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [lastSynced, setLastSynced] = useState<string | null>(null);
   const [dataSource, setDataSource] = useState<string>("");
   const [locationList, setLocationList] = useState<Studio[]>(tishLyonLocations);
-  const [topics, setTopics] = useState<string[]>(["Artist experience", "Hygiene & safety", "Aftercare", "Jewellery selection"]);
+  // Empty, not the four seeded names: the topic list is the owner's, held in
+  // settings.json, and four hardcoded bars are a claim about their taxonomy
+  // that survives until the fetch lands - including topics they have deleted.
+  const [topics, setTopics] = useState<string[]>([]);
   const [reviewList, setReviewList] = useState<Review[]>([]);
   const [rewardShortlist, setRewardShortlist] = useState<string[]>([]);
   const [showTopicEditor, setShowTopicEditor] = useState(false);
@@ -300,24 +360,40 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [aliasFor, setAliasFor] = useState("");
   const [aliasDraft, setAliasDraft] = useState("");
   const [scopeFor, setScopeFor] = useState("");
+  /** Why the roster is absent, so the modal can say so instead of not rendering. */
   const [showRareNames, setShowRareNames] = useState(false);
+  const [rosterError, setRosterError] = useState("");
+  const [reseeding, setReseeding] = useState(false);
   const [roster, setRoster] = useState<{
     roster: { artists: Array<{ name: string; aliases: string[]; studios: string[] }>; blocked: string[] };
     studioUsage: Array<{ name: string; scoped: string[]; studios: Array<{ studio: string; count: number }>; multiStudio: boolean }>;
     knownStudios: string[];
     minCount: number;
     suggestions: Array<{ name: string; count: number; studios: string[]; reviews: SuggestionReview[] }>;
-    aliasCandidates: Array<{ candidate: string; artist: string; similarity: number; count: number; reviews: SuggestionReview[] }>;
+    // `via` is the term that actually matched, which the suggestion used to
+    // hide: the owner was told "Rok looks like Brooke" when the string that
+    // matched was Brooke's alias "Brook".
+    aliasCandidates: Array<{ candidate: string; artist: string; via: string; similarity: number; count: number; reviews: SuggestionReview[] }>;
     duplicates: Array<{ a: string; b: string; similarity: number }>;
+    /** Roster terms that occur in no stored review, so they can never match. */
+    unevidencedTerms: Array<{ term: string; artist: string; kind: "name" | "alias" }>;
   } | null>(null);
   const [members, setMembers] = useState<{ email: string; role: string }[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [invitePassword, setInvitePassword] = useState("");
   const [locationsOpen, setLocationsOpen] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
-  const [pulseWindow, setPulseWindow] = useState<WindowState>(DEFAULT_WINDOW);
-  const [artistWindow, setArtistWindow] = useState<WindowState>(DEFAULT_WINDOW);
-  const [rankWindow, setRankWindow] = useState<WindowState>(DEFAULT_WINDOW);
+  /** The workspace default, from /api/data. Editable in Settings by an admin. */
+  const [viewDefaults, setViewDefaults] = useState<ViewDefaults>(FALLBACK_VIEW);
+  /**
+   * Per-browser window overrides, keyed by panel.
+   *
+   * Sparse on purpose. An absent panel follows the workspace default, so a
+   * browser that has never picked a window moves when the owner changes the
+   * default - which is what makes it a workspace default rather than a value
+   * frozen into whoever's localStorage happened to be first.
+   */
+  const [windowOverride, setWindowOverride] = useState<Partial<Record<WindowPanel, WindowState>>>({});
   const [activeArtist, setActiveArtist] = useState("");
   const [activeRating, setActiveRating] = useState(0);
   const [syncStatus, setSyncStatus] = useState<{
@@ -354,6 +430,19 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [loading, setLoading] = useState(true);
 
   /**
+   * The three panel windows, as workspace default plus per-browser override.
+   *
+   * Expressed as a fallback rather than three copies kept in sync by an effect:
+   * the override relationship is then visible in the code, and there is no
+   * moment where a stale default has already been written into panel state.
+   */
+  const workspaceWindow = useMemo(() => windowOf(viewDefaults.defaultWindowDays), [viewDefaults.defaultWindowDays]);
+  const pulseWindow = windowOverride.pulse ?? workspaceWindow;
+  const artistWindow = windowOverride.artist ?? workspaceWindow;
+  const rankWindow = windowOverride.rank ?? workspaceWindow;
+  const pinnedPanels = Object.keys(windowOverride) as WindowPanel[];
+
+  /**
    * The single reader of /api/data.
    *
    * There were three copies of this fetch, each destructuring a different subset
@@ -371,6 +460,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
         source?: string;
         topics?: string[];
         rewardShortlist?: string[];
+        view?: ViewDefaults;
       };
       if (data.reviews) setReviewList(data.reviews as Review[]);
       if (data.locations?.length) {
@@ -391,6 +481,14 @@ export default function Dashboard({ user }: { user: AppUser }) {
       // Workspace lists, not browser lists.
       if (Array.isArray(data.topics)) setTopics(data.topics);
       if (Array.isArray(data.rewardShortlist)) setRewardShortlist(data.rewardShortlist);
+      // The landing view. Windows follow this automatically unless this browser
+      // has pinned one; the filter is only seeded while nobody has chosen, so a
+      // click made during the fetch is not overwritten a beat later. An older
+      // server sends no `view` and the fallback above stands.
+      if (data.view) {
+        setViewDefaults(data.view);
+        if (!filterTouched.current) setActiveFilter(data.view.defaultFilter);
+      }
     } catch {
       // Leave whatever is on screen rather than blanking it on a transient error.
     }
@@ -404,12 +502,14 @@ export default function Dashboard({ user }: { user: AppUser }) {
       // review has to be everyone's - so they come from /api/data now. Only the
       // theme and the window choices are genuinely per-browser preferences.
       if (savedTheme) setTheme(savedTheme);
-      const savedPulse = readWindow("reviewlens-window");
-      if (savedPulse) setPulseWindow(savedPulse);
-      const savedArtist = readWindow("reviewlens-artist-window");
-      if (savedArtist) setArtistWindow(savedArtist);
-      const savedRank = readWindow("reviewlens-rank-window");
-      if (savedRank) setRankWindow(savedRank);
+      // A saved window is an override of the workspace default, so only the
+      // panels this browser has actually chosen are loaded here.
+      const saved: Partial<Record<WindowPanel, WindowState>> = {};
+      for (const panel of Object.keys(WINDOW_KEYS) as WindowPanel[]) {
+        const found = readWindow(WINDOW_KEYS[panel]);
+        if (found) saved[panel] = found;
+      }
+      if (Object.keys(saved).length) setWindowOverride(saved);
       setHydrated(true);
       const googleStatus = new URLSearchParams(window.location.search).get("google");
       if (googleStatus && googleStatus !== "connected") {
@@ -497,6 +597,25 @@ export default function Dashboard({ user }: { user: AppUser }) {
   // sample reviews and a "Preview mode" banner at an owner with real data.
   const dataReviews = useMemo(() => (loading || !liveMode ? [] : reviewList), [loading, liveMode, reviewList]);
   const scopedReviews = useMemo(() => dataReviews.filter((review) => activeStudio === "All studios" || review.studio === activeStudio), [dataReviews, activeStudio]);
+  /**
+   * Reviews actually held per branch, against Google's own total on the
+   * location record.
+   *
+   * The sidebar used to show only Google's total while "Reviews monitored"
+   * showed the fetched count, and the only hint that they were different
+   * numbers was a `title` nobody hovers. They diverge whenever a sync is
+   * incomplete or refused, which is exactly when the owner needs to know.
+   */
+  const heldByStudio = useMemo(() => {
+    const held = new Map<string, number>();
+    for (const review of dataReviews) held.set(review.studio, (held.get(review.studio) || 0) + 1);
+    return held;
+  }, [dataReviews]);
+  const googleTotal = useMemo(() => locationList.reduce((total, location) => total + location.count, 0), [locationList]);
+  const anyBranchShort = useMemo(
+    () => locationList.some((location) => (heldByStudio.get(location.name) || 0) !== location.count),
+    [locationList, heldByStudio],
+  );
   // The clock is external mutable state, so it is read through a store rather than
   // during render. Server snapshot is 0, which shows every review until hydration.
   const nowHour = useSyncExternalStore(subscribeToClock, clientClockHour, serverClockHour);
@@ -568,12 +687,21 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const ratedReviews = useMemo(() => scopedReviews.filter((review) => typeof review.rating === "number" && review.rating > 0), [scopedReviews]);
   const artistRange = useMemo(() => windowRange(artistWindow, nowMs), [artistWindow, nowMs]);
   const artistWindowLabel = windowLabelFor(artistWindow);
-  function persistWindow(key: string, next: WindowState) {
-    try { window.localStorage.setItem(key, JSON.stringify(next)); } catch {}
+  /** Picking a window pins it for this browser only; Settings can unpin it. */
+  const pickWindow = (panel: WindowPanel) => (next: WindowState) => {
+    setWindowOverride((current) => ({ ...current, [panel]: next }));
+    try { window.localStorage.setItem(WINDOW_KEYS[panel], JSON.stringify(next)); } catch {}
+  };
+  const pickPulse = pickWindow("pulse");
+  const pickArtist = pickWindow("artist");
+  const pickRank = pickWindow("rank");
+  function clearWindowOverrides() {
+    for (const key of Object.values(WINDOW_KEYS)) {
+      try { window.localStorage.removeItem(key); } catch {}
+    }
+    setWindowOverride({});
+    setToast(`This browser now follows the workspace default, ${windowLabelFor(workspaceWindow)}.`);
   }
-  const pickPulse = (next: WindowState) => { setPulseWindow(next); persistWindow("reviewlens-window", next); };
-  const pickArtist = (next: WindowState) => { setArtistWindow(next); persistWindow("reviewlens-artist-window", next); };
-  const pickRank = (next: WindowState) => { setRankWindow(next); persistWindow("reviewlens-rank-window", next); };
   const recentReviews = useMemo(() => scopedReviews.filter((review) => {
     return inWindow(review.dateISO, pulseRange);
   }), [scopedReviews, pulseRange]);
@@ -603,14 +731,24 @@ export default function Dashboard({ user }: { user: AppUser }) {
     })).length,
   })), [dataReviews, matchesCriteria, topics, pulseRange]);
   const maxTopic = Math.max(1, ...topicCounts.map((item) => item.count));
-  const artistMentionReviews = dataReviews.filter((review) => {
+  /**
+   * One entry per artist named in a review - so a review naming two artists is
+   * two entries, and the badge, the heading count and the number of cards are
+   * all the same figure.
+   *
+   * The number means MENTIONS (artist x review pairs), not reviews. It used to
+   * count reviews while the list flat-mapped artists per review, so the two
+   * diverged the moment one review named two people: the corpus already has
+   * one that names Federica and Rumi across two visits.
+   */
+  const artistMentions = useMemo(() => dataReviews.flatMap((review) => {
     const studioMatch = activeStudio === "All studios" || review.studio === activeStudio;
     // Deliberately not gated to 5 stars. Every mention in the corpus is 5-star
     // today, so this changes nothing now - but a named artist in a one-star
     // review is the signal the owner most needs, and the gate would hide it.
-    if (!studioMatch || !artistsOf(review).length) return false;
-    return inWindow(review.dateISO, artistRange);
-  });
+    if (!studioMatch || !inWindow(review.dateISO, artistRange)) return [];
+    return artistsOf(review).map((artist) => ({ review, artist }));
+  }), [dataReviews, activeStudio, artistRange]);
   // Exactly what clicking Priority would show, including the artist, rating and
   // window chips the previous version ignored.
   const priorityCount = useMemo(
@@ -852,9 +990,86 @@ export default function Dashboard({ user }: { user: AppUser }) {
   }
 
   async function loadRoster(min?: number) {
-    const response = await fetch(`/api/admin/artists${min === 1 ? "?min=1" : ""}`);
-    if (response.ok) setRoster(await response.json());
-    else setToast("Could not load the artist roster.");
+    try {
+      const response = await fetch(`/api/admin/artists${min === 1 ? "?min=1" : ""}`);
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(data.error || `The roster could not be loaded (${response.status}).`);
+      }
+      setRoster(await response.json());
+      setRosterError("");
+    } catch (error) {
+      // Recorded rather than only toasted: the modal used to be gated on
+      // `roster` being non-null, so a failed load rendered nothing at all -
+      // no message, and no close button to escape with.
+      setRosterError(error instanceof Error ? error.message : "The roster could not be loaded.");
+    }
+  }
+
+  /**
+   * Applies the roster seed shipped in the code to the saved roster on the
+   * volume.
+   *
+   * This exists because a seed improvement otherwise reaches nobody: the code
+   * consults its default only when no roster file exists, and this install has
+   * had one for weeks. The owner was still being offered "Rhianna", "Federila"
+   * and "Rok" as new names when all three are already evidenced aliases in the
+   * current seed.
+   */
+  async function applySeed(mode: "merge-seed" | "reseed") {
+    const warning = mode === "reseed"
+      ? "Replace the whole roster with the shipped seed?\n\nEverything you have curated is discarded: artists you added, aliases you attached, studio scoping, and your rejected-name list. This cannot be undone."
+      : "Add what the seed knows to your roster?\n\nNothing is removed. Artists and spellings you already have are kept, your studio scoping is untouched, and any name you rejected stays rejected.";
+    if (!window.confirm(warning)) return;
+    setReseeding(true);
+    try {
+      const response = await fetch(`/api/admin/artists${showRareNames ? "?min=1" : ""}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: mode }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "The seed could not be applied.");
+      setRoster(data);
+      setRosterError("");
+      // Artists are matched server side, so the corpus has to be refetched for
+      // the change to reach the feed, the ranking and the mention cards.
+      await loadData();
+      const applied = data.applied || {};
+      if (mode === "reseed") {
+        setToast(`Roster replaced with the seed: ${applied.artistsAfter} artists.`);
+      } else {
+        const artists = (applied.addedArtists || []).length;
+        const aliases = (applied.addedAliases || []).length;
+        setToast(
+          artists || aliases
+            ? `Added ${artists} artist${artists === 1 ? "" : "s"} and ${aliases} spelling${aliases === 1 ? "" : "s"} from the seed.`
+            : "Your roster already has everything the seed knows.",
+        );
+      }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "The seed could not be applied.");
+    } finally {
+      setReseeding(false);
+    }
+  }
+
+  async function saveView(next: ViewDefaults) {
+    try {
+      const response = await fetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "view", view: next }),
+      });
+      const data = await response.json().catch(() => ({})) as { view?: ViewDefaults; error?: string };
+      if (!response.ok) throw new Error(data.error || "The default view could not be saved.");
+      if (data.view) setViewDefaults(data.view);
+      setActiveFilter(next.defaultFilter);
+      filterTouched.current = false;
+      setToast(`Everyone now lands on ${next.defaultFilter}, ${next.defaultWindowDays ? `last ${next.defaultWindowDays} days` : "all time"}.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "The default view could not be saved.");
+    }
   }
 
   async function rosterAction(action: string, name: string, into?: string) {
@@ -936,7 +1151,24 @@ export default function Dashboard({ user }: { user: AppUser }) {
         <div className="business-context"><b>Tish Lyon</b><span>Managed business</span></div>
         <button className="sidebar-label studio-label studio-toggle" onClick={() => setLocationsOpen(!locationsOpen)} aria-expanded={locationsOpen}>Locations <span className="loc-count">{locationsOpen ? "▾" : "▸"} {locationList.length}</span></button>
         {locationsOpen && <div className="studio-list">
-          {[defaultStudios[0], ...locationList].map((studio) => <div className={`studio-row ${activeStudio === studio.name ? "selected" : ""}`} key={studio.name}><button onClick={() => { setActiveStudio(studio.name); setReviewPage(1); }} className="studio-item"><span className={`studio-dot ${studio.tone}`} />{studio.name}<b title="Total reviews on Google">{studio.name === "All studios" ? locationList.reduce((total, location) => total + location.count, 0) : studio.count}</b></button></div>)}
+          {[ALL_STUDIOS, ...locationList].map((studio) => {
+            const all = studio.name === "All studios";
+            const onGoogle = all ? googleTotal : studio.count;
+            const held = all ? dataReviews.length : (heldByStudio.get(studio.name) || 0);
+            return (
+              <div className={`studio-row ${activeStudio === studio.name ? "selected" : ""}`} key={studio.name}>
+                <button onClick={() => { setActiveStudio(studio.name); setReviewPage(1); }} className="studio-item">
+                  <span className={`studio-dot ${studio.tone}`} />{studio.name}
+                  <b title={held === onGoogle ? `${onGoogle} on Google, all of them held here` : `${held} held in ReviewLens of ${onGoogle} on Google`}>
+                    {held === onGoogle ? onGoogle : <><em>{held}</em>/{onGoogle}</>}
+                  </b>
+                </button>
+              </div>
+            );
+          })}
+          {/* Only shown when the two figures actually differ - a complete sync
+              leaves one number per branch and needs no key. */}
+          {anyBranchShort && <p className="count-key"><em>held here</em> / on Google</p>}
         </div>}
         <div className="sidebar-bottom">
           <button className="settings" onClick={() => setShowSettings(true)}>⚙ Settings</button>
@@ -956,12 +1188,24 @@ export default function Dashboard({ user }: { user: AppUser }) {
 
         <section className="metrics"><div className="metric-card"><span className="metric-label">Reviews monitored</span><strong>{scopedReviews.length}</strong><small className="neutral-stat">{liveMode ? (reviewList.length ? scopeLabel : "No reviews returned") : "Awaiting first sync"}</small></div><div className="metric-card rating-card"><span className="metric-label">Reviews by rating</span><div className="rating-rows">{ratingCounts.every((row) => row.count === 0) ? <div className="empty-state">{ratedReviews.length ? "No rated reviews in this view." : "No rated reviews yet."}</div> : ratingCounts.map((row) => <button key={row.stars} className={`rating-row ${activeRating === row.stars ? "active" : ""}`} onClick={() => { setActiveRating(activeRating === row.stars ? 0 : row.stars); setReviewPage(1); }} aria-label={`Show ${row.stars}-star reviews`} aria-pressed={activeRating === row.stars}><span className="rating-star">{row.stars}★</span><i><em style={{ width: `${(row.count / maxRatingCount) * 100}%` }} /></i><b>{row.count}</b></button>)}</div></div><div className="metric-card"><span className="metric-label">Avg. rating</span><strong>{ratedReviews.length ? (ratedReviews.reduce((sum, review) => sum + review.rating, 0) / ratedReviews.length).toFixed(1) : "—"} <small>{ratedReviews.length ? "/ 5" : ""}</small></strong><small className="neutral-stat">{liveMode ? scopeLabel : "Awaiting first sync"}</small></div><div className="metric-card"><span className="metric-label">Positive sentiment</span><strong>{scopedReviews.length ? `${Math.round(scopedReviews.filter((review) => review.sentiment === "Positive").length / scopedReviews.length * 100)}%` : "—"}</strong><small className="neutral-stat">{liveMode ? scopeLabel : "Awaiting first sync"}</small></div></section>
 
-        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{!liveMode ? "Reviews" : activeFilter === "Priority" ? "Priority reviews" : activeFilter === "All reviews" ? "All reviews" : `${activeFilter} reviews`}{activeTopic && <span className="heading-topic"> · {activeTopic}</span>}{activeArtist && <span className="heading-topic"> · {activeArtist}</span>}{activeRating > 0 && <span className="heading-topic"> · {activeRating}★</span>}{feedRange && <span className="heading-topic"> · {feedRangeLabel}</span>}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "No reviews yet"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setActiveTopic(""); setActiveArtist(""); setActiveRating(0); clearFeedRange(); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{priorityCount}</span>}</button>)}{activeTopic && <button className="filter active topic-filter" onClick={() => { setActiveTopic(""); setReviewPage(1); }}>{activeTopic} ×</button>}{activeArtist && <button className="filter active topic-filter" onClick={() => { setActiveArtist(""); setReviewPage(1); }}>{activeArtist} ×</button>}{activeRating > 0 && <button className="filter active topic-filter" onClick={() => { setActiveRating(0); setReviewPage(1); }}>{activeRating}★ ×</button>}{feedRange && <button className="filter active topic-filter" onClick={clearFeedRange} title="Clear the time window this view inherited">{feedRangeLabel || "windowed"} ×</button>}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = artistsOf(review); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div>{review.text ? <ReviewText text={review.text} /> : <p className="review-text no-text">Rating only — no written review.</p>}<div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{loading ? "Loading reviews…" : liveMode ? "No reviews match this view." : "No reviews yet. Connect Google or run a sync to load them."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (safePage - 1) * reviewsPerPage + 1 : 0}–{Math.min(safePage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={safePage === 1} onClick={() => setReviewPage(Math.max(1, safePage - 1))}>←</button><b>Page {safePage} of {totalReviewPages}</b><button disabled={safePage === totalReviewPages} onClick={() => setReviewPage(Math.min(totalReviewPages, safePage + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>{artistMentionReviews.length} mention{artistMentionReviews.length === 1 ? "" : "s"} · {artistWindowLabel}</p></div><span className="mention-total">{artistMentionReviews.length}</span></div><WindowPicker compact label="Artist mentions time window" state={artistWindow} onChange={pickArtist} today={todayYmd} /><div className="artist-list">{artistMentionReviews.length ? artistMentionReviews.flatMap((review) => artistsOf(review).map((artist) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio} <i>·</i> {review.date}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; })) : <div className="empty-state">No artist mentions in this period.</div>}</div></section>
+        <section className="content-grid"><div className="feed-section"><div className="section-heading"><div><h2>{!liveMode ? "Reviews" : activeFilter === "Priority" ? "Priority reviews" : activeFilter === "All reviews" ? "All reviews" : `${activeFilter} reviews`}{activeTopic && <span className="heading-topic"> · {activeTopic}</span>}{activeArtist && <span className="heading-topic"> · {activeArtist}</span>}{activeRating > 0 && <span className="heading-topic"> · {activeRating}★</span>}{feedRange && <span className="heading-topic"> · {feedRangeLabel}</span>}</h2><p>{liveMode ? `${reviewSource.length} reviews in this view` : "No reviews yet"}</p></div><button className="text-button" onClick={() => { changeFilter("All reviews"); setActiveTopic(""); setActiveArtist(""); setActiveRating(0); clearFeedRange(); }}>View all <span>→</span></button></div><div className="filter-row">{["Priority", "All reviews", "Positive", "Neutral", "Negative"].map((filter) => <button key={filter} className={activeFilter === filter ? "filter active" : "filter"} onClick={() => changeFilter(filter)}>{filter}{filter === "Priority" && <span className="filter-count">{priorityCount}</span>}</button>)}{activeTopic && <button className="filter active topic-filter" onClick={() => { setActiveTopic(""); setReviewPage(1); }}>{activeTopic} ×</button>}{activeArtist && <button className="filter active topic-filter" onClick={() => { setActiveArtist(""); setReviewPage(1); }}>{activeArtist} ×</button>}{activeRating > 0 && <button className="filter active topic-filter" onClick={() => { setActiveRating(0); setReviewPage(1); }}>{activeRating}★ ×</button>}{feedRange && <button className="filter active topic-filter" onClick={clearFeedRange} title="Clear the time window this view inherited">{feedRangeLabel || "windowed"} ×</button>}</div><div className="review-list">{pagedReviews.length ? pagedReviews.map((review) => { const artists = artistsOf(review); const artist = artists.join(", "); return <article className={`review-card ${artists.length ? "highlighted" : ""}`} key={review.id}><div className="review-top"><div className="studio-avatar">{review.initials}</div><div className="review-author"><b>{review.author}</b><span>{review.studio} <i>·</i> {review.date}</span></div><Stars rating={review.rating} /><span className={`sentiment-pill ${review.sentiment.toLowerCase()}`}>{review.sentiment}</span></div>{review.text ? <ReviewText text={review.text} /> : <p className="review-text no-text">Rating only — no written review.</p>}<div className="review-bottom"><div className="topic-list">{review.topics.map((topic) => <span className={topic === "Artist mention" ? "artist-tag" : "topic"} key={topic}>{topic === "Artist mention" && <span className="mini-spark">✦</span>}{topic}{topic === "Artist mention" && artist && <small> · {artist}</small>}</span>)}</div></div></article>; }) : <div className="empty-state">{loading ? "Loading reviews…" : liveMode ? "No reviews match this view." : "No reviews yet. Connect Google or run a sync to load them."}</div>}</div><div className="pagination"><span>Showing {reviewSource.length ? (safePage - 1) * reviewsPerPage + 1 : 0}–{Math.min(safePage * reviewsPerPage, reviewSource.length)} of {reviewSource.length}</span><div><button disabled={safePage === 1} onClick={() => setReviewPage(Math.max(1, safePage - 1))}>←</button><b>Page {safePage} of {totalReviewPages}</b><button disabled={safePage === totalReviewPages} onClick={() => setReviewPage(Math.min(totalReviewPages, safePage + 1))}>→</button></div></div></div><section className="artist-column"><div className="section-heading"><div><h2>Artist mentions</h2><p>{artistMentions.length} mention{artistMentions.length === 1 ? "" : "s"} · {artistWindowLabel}</p></div><span className="mention-total">{artistMentions.length}</span></div><WindowPicker compact label="Artist mentions time window" state={artistWindow} onChange={pickArtist} today={todayYmd} /><div className="artist-list">{artistMentions.length ? artistMentions.map(({ review, artist }) => { const rewardKey = `${review.id}-${artist}`; const saved = rewardShortlist.includes(rewardKey); return <article className={`artist-card ${saved ? "saved" : ""}`} key={`artist-${rewardKey}`}><div className="artist-card-top"><span className="artist-badge">✦</span><div><b>{artist}</b><small>{review.studio} <i>·</i> {review.date}</small></div><Stars rating={review.rating} /></div><p>“{review.author}” mentioned this piercing artist.</p><button onClick={() => toggleReward(rewardKey, artist, review.author)}>{saved ? "✓ On reward shortlist" : "Mark for reward"} <span>→</span></button></article>; }) : <div className="empty-state">No artist mentions in this period.</div>}</div></section>
 
           <aside className="insights"><div className="section-heading"><div><h2>Sentiment pulse</h2><p>{activeStudio === "All studios" ? "Across all locations" : activeStudio} · {windowLabel}</p></div></div><WindowPicker label="Insights time window" state={pulseWindow} onChange={pickPulse} today={todayYmd} /><div className="sentiment-chart"><div className="donut" style={{ background: donutGradient }}><div><strong>{sentimentTotal ? `${posPct}%` : "—"}</strong><span>{sentimentTotal ? "positive" : "awaiting data"}</span></div></div><div className="legend">{(["Positive", "Neutral", "Negative"] as const).map((sentiment) => <button key={sentiment} className={`legend-item ${activeFilter === sentiment ? "active" : ""}`} onClick={() => { const on = activeFilter === sentiment; drillDown({ filter: on ? "All reviews" : sentiment, topic: "", artist: "" }, on ? null : pulseRange, windowLabel); if (!on) setActiveRating(0); }} aria-label={`Show ${sentiment.toLowerCase()} reviews`}><i className={`legend-dot ${sentiment.toLowerCase()}`} />{sentiment} <b>{sentimentCounts[sentiment]}</b></button>)}</div></div><div className="topic-heading"><h3>What guests talk about</h3><span>{recentReviews.length} reviews</span><button className="topic-add" onClick={() => setShowTopicEditor(!showTopicEditor)}>+ Add topic</button></div>{showTopicEditor && <div className="topic-editor"><input value={newTopic} onChange={(event) => setNewTopic(event.target.value)} onKeyDown={(event) => event.key === "Enter" && addTopic()} maxLength={40} placeholder="e.g. Staff friendliness" /><button onClick={addTopic}>Add</button></div>}<div className="topic-bars">{!topicCounts.length ? <div className="empty-state">No topics. Use &ldquo;+ Add topic&rdquo; to choose what to track.</div> : topicCounts.map((item) => <div className="topic-row" key={item.topic}><button className={`topic-bar ${activeTopic === item.topic ? "active" : ""}`} onClick={() => { const on = activeTopic === item.topic; drillDown({ topic: on ? "" : item.topic, filter: "All reviews" }, on ? null : pulseRange, windowLabel); }} aria-label={`Filter reviews about ${item.topic}`}><span>{item.topic}</span><b>{item.count}</b><i><em style={{ width: `${(item.count / maxTopic) * 100}%` }} /></i></button><button className="topic-delete" onClick={() => removeTopic(item.topic)} aria-label={`Remove the ${item.topic} topic`} title={`Remove ${item.topic}`}>×</button></div>)}</div><div className="topic-heading rank-heading"><h3>Most mentioned artists</h3><span>{artistRanking.mentions} mention{artistRanking.mentions === 1 ? "" : "s"} · {artistRanking.artists} artist{artistRanking.artists === 1 ? "" : "s"}</span><button className="topic-add" onClick={exportArtistCsv} title="Export this ranking as CSV">↓ CSV</button></div><p className="panel-window">{rankWindowLabel}</p><WindowPicker compact label="Artist ranking time window" state={rankWindow} onChange={pickRank} today={todayYmd} /><div className="topic-bars rank-bars">{artistRanking.rows.length ? artistRanking.rows.map((row) => <button key={row.artist} className={`topic-bar ${activeArtist === row.artist ? "active" : ""}`} onClick={() => { const on = activeArtist === row.artist; drillDown({ artist: on ? "" : row.artist, filter: "All reviews" }, on ? null : rankRange, rankWindowLabel); }} aria-label={`Filter reviews mentioning ${row.artist}`}><span>{row.artist}</span><b>{row.count}</b><small className="rank-stars">{row.stars.map((entry) => <span key={entry.stars}>{entry.stars}★ {entry.count}</span>)}</small><i><em style={{ width: `${(row.count / maxArtistCount) * 100}%` }} /></i></button>) : <div className="empty-state">No artist mentions in this period.</div>}</div></aside></section>
         <footer>Last synced <b>{syncing ? "Syncing now..." : formatDateTime(lastSynced ?? undefined)}</b><span>·</span><button onClick={() => syncReviews()} disabled={syncing}>{syncing ? "Syncing…" : "Sync now"}</button>{user.role === "admin" && syncStatus && <span className="sync-cost">{typeof syncStatus.estimatedSyncCostUsd === "number" && syncStatus.estimatedSyncCostUsd > 0 ? `⚠ every sync costs about $${syncStatus.estimatedSyncCostUsd.toFixed(3)} (~${syncStatus.typicalReviews} reviews${syncStatus.costPer1kMeasured ? "" : ", estimated rate"})` : "⚠ every sync bills Apify per review returned"}{typeof syncStatus.monthCostUsd === "number" && ` · $${syncStatus.monthCostUsd.toFixed(2)} this month${syncStatus.monthCostMeasured ? "" : " (estimated)"}`}{typeof syncStatus.apifyCapHeadroomUsd === "number" ? ` · $${syncStatus.apifyCapHeadroomUsd.toFixed(2)} left under your Apify spend cap` : syncStatus.apifyNoCapSet ? " · no Apify spend cap set" : syncStatus.apifyError ? ` · Apify usage unavailable (${syncStatus.apifyError})` : ""}</span>}</footer>
         {toast && <div className="toast" role="status">{toast}</div>}
       </main>
+
+      {showArtists && !roster && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={(event) => { if (event.target === event.currentTarget) setShowArtists(false); }}>
+          <div className="connect-modal artists-modal">
+            <button className="modal-close" onClick={() => setShowArtists(false)} aria-label="Close">×</button>
+            <h2>Artists</h2>
+            {rosterError
+              ? <><p className="roster-error">{rosterError}</p><button className="settings-action" onClick={() => loadRoster(showRareNames ? 1 : 2)}>Try again</button></>
+              : <p>Loading the roster…</p>}
+          </div>
+        </div>
+      )}
 
       {showArtists && roster && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={(event) => { if (event.target === event.currentTarget) setShowArtists(false); }}>
@@ -971,6 +1215,33 @@ export default function Dashboard({ user }: { user: AppUser }) {
             <p>The roster decides who counts as an artist in every panel. Matching is
               case-insensitive and whole-word, so &ldquo;izzy&rdquo; counts and &ldquo;studio&rdquo; never
               matches &ldquo;Stu&rdquo;.</p>
+
+            <div className="seed-panel">
+              <div>
+                <b>Roster seed</b>
+                <small>
+                  The roster shipped in the app has been rebuilt from the review corpus since this
+                  one was saved. Applying it adds the artists and spellings it found. Merge keeps
+                  everything you have decided; replace does not.
+                </small>
+                {roster.unevidencedTerms && roster.unevidencedTerms.length > 0 && (
+                  <small className="seed-warning">
+                    {roster.unevidencedTerms.length} spelling{roster.unevidencedTerms.length === 1 ? "" : "s"} on
+                    your roster appear{roster.unevidencedTerms.length === 1 ? "s" : ""} in no review at all, so
+                    {roster.unevidencedTerms.length === 1 ? " it can" : " they can"} never match
+                    anything: {roster.unevidencedTerms.map((term) => `${term.term} (on ${term.artist})`).join(", ")}.
+                  </small>
+                )}
+              </div>
+              <div className="seed-actions">
+                <button className="settings-action" disabled={reseeding} onClick={() => applySeed("merge-seed")}>
+                  {reseeding ? "Applying…" : "Merge the seed in"}
+                </button>
+                <button className="text-button danger" disabled={reseeding} onClick={() => applySeed("reseed")}>
+                  Replace everything
+                </button>
+              </div>
+            </div>
 
             <div className="add-panel">
               <input
@@ -997,7 +1268,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
                           onClick={() => setOpenEvidence(openEvidence === `alias-${candidate.candidate}` ? "" : `alias-${candidate.candidate}`)}
                           aria-expanded={openEvidence === `alias-${candidate.candidate}`}
                         >
-                          {candidate.count}&times; · looks like {candidate.artist} · {openEvidence === `alias-${candidate.candidate}` ? "hide reviews" : "show reviews"}
+                          {candidate.count}&times; · looks like {candidate.artist}{candidate.via && candidate.via !== candidate.artist ? <> (matched &ldquo;{candidate.via}&rdquo;)</> : null} · {openEvidence === `alias-${candidate.candidate}` ? "hide reviews" : "show reviews"}
                         </button>
                       </div>
                       <button onClick={() => rosterAction("alias", candidate.candidate, candidate.artist)}>Merge into {candidate.artist}</button>
@@ -1222,6 +1493,52 @@ export default function Dashboard({ user }: { user: AppUser }) {
                 <div><b>Appearance</b><small>{theme === "light" ? "Light mode is on" : "Dark mode is on"}</small></div>
                 <button className="settings-action" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>{theme === "light" ? "☾ Dark" : "☀ Light"}</button>
               </div>
+              {user.role === "admin" && (
+                <div className="settings-row settings-row-stack">
+                  <div>
+                    <b>What everyone sees first</b>
+                    <small>
+                      The landing filter and time window for the whole workspace. Priority means
+                      five stars <i>and</i> an artist named, so it hides every 1- and 2-star review.
+                    </small>
+                  </div>
+                  <div className="view-defaults">
+                    <label>
+                      <span>Filter</span>
+                      <select
+                        value={viewDefaults.defaultFilter}
+                        onChange={(event) => saveView({ ...viewDefaults, defaultFilter: event.target.value })}
+                      >
+                        {FILTERS.map((filter) => <option key={filter} value={filter}>{filter}</option>)}
+                      </select>
+                    </label>
+                    <label>
+                      <span>Window</span>
+                      <select
+                        value={String(viewDefaults.defaultWindowDays)}
+                        onChange={(event) => saveView({ ...viewDefaults, defaultWindowDays: Number(event.target.value) })}
+                      >
+                        {[7, 30, 60, 90, 365, 0].map((days) => (
+                          <option key={days} value={days}>{days ? `Last ${days} days` : "All time"}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              )}
+              {pinnedPanels.length > 0 && (
+                <div className="settings-row">
+                  <div>
+                    <b>This browser overrides the default</b>
+                    <small>
+                      {pinnedPanels.length} panel{pinnedPanels.length === 1 ? "" : "s"} pinned to
+                      a window you picked here. Only this browser is affected; other people see
+                      the workspace default.
+                    </small>
+                  </div>
+                  <button className="settings-action" onClick={clearWindowOverrides}>Follow the default</button>
+                </div>
+              )}
               {user.role === "admin" && (
                 <div className="settings-row">
                   <div><b>Artists</b><small>{roster ? `${roster.roster.artists.length} on the roster${roster.suggestions.length ? ` · ${roster.suggestions.length} suggested` : ""}` : "Who counts as an artist in every KPI"}</small></div>

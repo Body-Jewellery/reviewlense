@@ -121,6 +121,46 @@ These are real and unfixed. Listed rather than quietly dropped.
 - **S5/S6** login lockout is per-email, in-process, unpruned and never decays. **S7/S8** `google/status` and `logout` have no guard or CSRF. **S12/S13/S18/S19** plaintext `ADMIN_PASSWORD` retained in a module string, scrypt cost not tunable, any admin can reset another admin's password, no CSRF tokens. **S20** `.env.local` holds live plaintext secrets on this machine against the `wallet`/DPAPI rule, and declares `ADMIN_EMAIL` twice.
 - **U21** if `loadRoster` fails the Artists modal renders nothing, close button included. **U22** eight rulesets have no JSX consumers. **U29/U30** latent divergences that agree only on today's data. **U2/U5/U7/U8/U9/U10/U13/U14/U33/U41/U42** minor hardcoded values and a second date formatter outside `time.ts`. **M17** no upper sanity bound on elapsed hours. **L22/L23** narrow place-context and role-noun lists. **L26** `minCount` clamped to 1 or 2.
 
+## Round two, 03 Sep 2026 afternoon
+
+The session hit its rate limit mid-run. Three fix agents and 162 of 182 audit
+agents died. What survived is below; what did not is named as unfinished rather
+than quietly dropped.
+
+### Closed in round two
+
+| Item | Evidence |
+|---|---|
+| **The seed never reached production.** `readRoster` consults `DEFAULT_ROSTER` only when no roster file exists, so a regenerated seed reaches nobody once a volume has saved one. This is why the owner was still offered `Rhianna`, `Federila` and `Rok` - all three already evidenced aliases in the shipped seed. | `POST /api/admin/artists {action:"merge-seed"}` - additive, plus a destructive `reseed`. Verified through the live endpoint against the real stale roster: **attribution 261 -> 297 of 465**, 6 artists and 7 aliases added, every stale suggestion cleared, the owner's own artists/aliases/scoping/block-list untouched, a blocked name **not** reintroduced (and the skip reported), and a second run adds nothing. |
+| **`Rok` was offered as `Brooke`.** `Rok` scores 0.67 against both `Rokas` and Brooke's alias `Brook`, and the strict `>` comparison let whichever was stored first win - the same input answered differently after a reorder. | Ties now break on evidence: prefix relationship, then length gap, then alphabetically. Verified: `Rok -> Rokas` in both roster orders. |
+| **The suggestion hid what matched.** The owner was told "looks like Brooke" when the string that matched was the alias `Brook` - asked to confirm a merge without being shown its basis, the same defect the excerpt bug had. | `via` now carries the matched term and the UI prints it. Verified live: `Rok -> Rokas via "Rokas"`, and against a Brooke-only roster, `via "Brook"` with target `Brooke`. |
+| **Fabricated aliases are still on live rosters.** `Izzie`, `Izzi`, `Issy`, `Hanna` occur in zero reviews, so they can never match. | `unevidencedTerms` reports them rather than deleting them - absent from 465 reviews is strong evidence a spelling was invented, but not proof it never will be used. Verified live on the stale roster. |
+| **U1/U3/U4 - the landing view.** "Priority" (5 stars AND an artist named) was hardcoded as the landing filter, structurally hiding every 1- and 2-star review; the 60-day window lived in one browser's localStorage so it was never a workspace default. | `Settings.view` on the volume, with a Settings control. Shipped default is **All reviews**, the only value that hides nothing. Verified rendering the real 496-review corpus: lands on "All reviews", "496 reviews in this view". |
+| **U21** - the Artists modal was gated on `roster` being non-null, so a failed load rendered nothing at all, close button included. | Error shell with a retry and a working close. |
+| Test/code drift | `mergeSeed` and `unevidencedTerms` moved into `artists.ts` so the self-check runs the SAME code as the route. Caught by its own failure: a replicated copy in the test had already forgotten the blocked check and reinstated a rejected name. |
+
+### Unfinished - the three agents died mid-edit
+
+Their partial work is in the tree, typechecks, lints and builds, but is NOT complete:
+
+- **Security agent** got as far as tightening `proxy.ts` - and caught a real bug I had shipped: listing `/api/auth/google` made the whole subtree public, `/status` included. `login/route.ts`, `logout/route.ts` and `.env.example` are partially edited. **S13 (scrypt cost + rehash-on-login) was in flight and is the risky one** - unverified, and it touches password verification.
+- **UI agent** finished the view-defaults refactor and U29 (mention count now agrees with its list), then died mid-U29 JSX. It also deleted `showRareNames` while inserting new state, which broke the build; I restored it.
+- **Money agent** got nowhere visible. M11, M17, L33, L35 and the `lastRunUsage` attribution question are all still open.
+
+### Engine audit - confirmed, NOT yet fixed
+
+20 of 182 agents completed before the limit. Four findings survived a
+three-skeptic adversarial pass and are reproduced with real reviews:
+
+- [ ] **`Boo` is credited with 18 mentions when 20 reviews name her** (high). `AMBIGUOUS` forces her into the capitalised-only branch, so "a great piercer called boo" and "Thank you boo" (both Trafford, both 5-star) attribute to nobody. Confirming her as staff cannot lift it - `AMBIGUOUS` is a hardcoded constant with no roster override. Both dropped reviews are 5-star, so they also vanish from the Priority view and the reward shortlist.
+- [ ] **One term aliased to two artists credits BOTH** (high). Attaching "Molly" to Holly via the UI's own "+ Spelling" flow double-attributes 5 real Bluewater reviews - Holly goes 4 -> 9 while Mollie stays 12. Nothing rejects the edit: the UI clash check scans only artist NAMES, and the duplicates panel actively invites it by listing Holly/Molly at 0.75.
+- [ ] **`lookupTerms`' length-descending sort does nothing** (medium). Its comment claims it stops a short name being shadowed by a longer one; `matchArtists` tests every term independently and unions the results, so the sort only affects display order. 0 of 465 affected with the current roster - it bites on the first short name added. The docstring is the hazard.
+- [ ] **`blocked` is tested per-term and never reconciled with the alias list** (medium). Blocking "Molly" drops Mollie from 12 to 7 while her roster row still advertises "also matches Molly"; blocking a canonical name leaves the artist scoring through her aliases.
+
+The remaining 162 agents were killed by the rate limit, so the sentiment engine,
+the hostile-input sweep and the mutation-testing pass are **UNVERIFIED**, not
+clean. Re-run with `resumeFromRunId` to finish them from cache.
+
 ## Reconciliation
 
 | Auditor | Found | Closed | Open |

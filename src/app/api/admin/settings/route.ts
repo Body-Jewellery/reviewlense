@@ -44,6 +44,7 @@ export async function POST(request: Request) {
     rename?: string;
     keywords?: string[];
     sentiment?: Partial<Settings["sentiment"]>;
+    view?: Partial<Settings["view"]>;
     reviewId?: string;
     sentimentValue?: string;
   } | null;
@@ -97,6 +98,20 @@ export async function POST(request: Request) {
         positiveAtOrAbove: Number(next.positiveAtOrAbove),
         textDecidesAtOrBelow: Number(next.textDecidesAtOrBelow),
       };
+    } else if (action === "view") {
+      // The landing filter and the workspace time window. Both were hardcoded,
+      // and the filter default - five stars AND an artist named - excluded every
+      // 1- and 2-star review from the first screen the owner sees.
+      const next = { ...settings.view, ...body?.view };
+      const { FILTERS } = await import("@/lib/settings");
+      if (!FILTERS.includes(String(next.defaultFilter) as (typeof FILTERS)[number])) {
+        throw new Error(`Unknown filter: ${next.defaultFilter}. Choose one of ${FILTERS.join(", ")}.`);
+      }
+      const days = Number(next.defaultWindowDays);
+      if (!Number.isFinite(days) || days < 0 || days > 3650) {
+        throw new Error("The default window has to be between 0 (all time) and 3650 days.");
+      }
+      settings.view = { defaultFilter: String(next.defaultFilter), defaultWindowDays: days };
     } else if (action === "override") {
       const reviewId = (body?.reviewId || "").trim();
       if (!reviewId) throw new Error("Which review?");

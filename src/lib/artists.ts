@@ -198,6 +198,82 @@ export function readRoster(): Roster {
   }
 }
 
+/**
+ * Adds what the shipped seed knows to a saved roster, without removing anything.
+ *
+ * This exists because a seed improvement otherwise reaches nobody: `readRoster`
+ * consults DEFAULT_ROSTER only when no roster file exists, so an install that
+ * saved a roster weeks ago keeps whatever it had. The owner was still being
+ * offered "Rhianna", "Federila" and "Rok" as new names when all three are
+ * already evidenced aliases in the current seed.
+ *
+ * It lives here, not in the route, because the self-check has to exercise the
+ * SAME code the route runs. A first version was reimplemented in the test and
+ * the two drifted immediately - the copy forgot the blocked check and happily
+ * reinstated a name the owner had rejected.
+ *
+ * Rules, all of them about not overriding a human decision:
+ * - a blocked term is never reintroduced, as name or alias;
+ * - an alias already owned by a different artist is left alone, because moving
+ *   it would silently transfer that person's reviews;
+ * - `studios` is never imported - the seed never scopes, and applying a scope
+ *   nobody chose would silently drop reviews from other branches.
+ */
+export function mergeSeed(current: Roster, seed: Roster = DEFAULT_ROSTER) {
+  const next = structuredClone(current);
+  const blocked = new Set(next.blocked.map((term) => term.toLowerCase()));
+  const addedArtists: string[] = [];
+  const addedAliases: Array<{ artist: string; alias: string }> = [];
+  const skippedBlocked: string[] = [];
+
+  const owner = (term: string) =>
+    next.artists.find(
+      (artist) =>
+        artist.name.toLowerCase() === term.toLowerCase() ||
+        artist.aliases.some((alias) => alias.toLowerCase() === term.toLowerCase()),
+    );
+
+  for (const seeded of seed.artists) {
+    if (blocked.has(seeded.name.toLowerCase())) { skippedBlocked.push(seeded.name); continue; }
+    if (!owner(seeded.name)) {
+      next.artists.push({ name: seeded.name, aliases: [], studios: [] });
+      addedArtists.push(seeded.name);
+    }
+    const target = owner(seeded.name);
+    if (!target) continue;
+    for (const alias of seeded.aliases) {
+      if (blocked.has(alias.toLowerCase())) { skippedBlocked.push(alias); continue; }
+      // Already present, here or on someone else: leave it either way.
+      if (owner(alias)) continue;
+      target.aliases.push(alias);
+      addedAliases.push({ artist: target.name, alias });
+    }
+  }
+
+  return {
+    roster: next,
+    addedArtists,
+    addedAliases,
+    skippedBlocked: [...new Set(skippedBlocked)],
+    artistsBefore: current.artists.length,
+    artistsAfter: next.artists.length,
+  };
+}
+
+/** Terms with no occurrence in any of these reviews, so they can never match. */
+export function unevidencedTerms(roster: Roster, reviews: Array<{ text?: string }>) {
+  const corpus = reviews.map((review) => review.text || "").join("\n");
+  const dead: Array<{ term: string; artist: string; kind: "name" | "alias" }> = [];
+  for (const artist of roster.artists) {
+    const terms: Array<["name" | "alias", string]> = [["name", artist.name]];
+    for (const alias of artist.aliases) terms.push(["alias", alias]);
+    for (const [kind, term] of terms) {
+      if (!new RegExp(`\\b${escapeRe(term)}\\b`, "i").test(corpus)) dead.push({ term, artist: artist.name, kind });
+    }
+  }
+  return dead;
+}
+
 export function writeRoster(roster: Roster) {
   writeJson(file(), { ...roster, updatedAt: new Date().toISOString() });
 }
@@ -481,21 +557,73 @@ export function studioBreakdown(
  * "Rhianna" for Rianna, "Federila" for Federica. Offered as an alias merge rather
  * than a new artist, which is what stops one person fragmenting the leaderboard.
  */
+/**
+ * Which existing artist a proposed name most likely belongs to.
+ *
+ * Two things here were wrong, and both showed up on the live roster as
+ * "Rok looks like Brooke" - when Rok is Rokas's own nickname.
+ *
+ * First, ties were broken by roster order. `similarity > best.similarity` is
+ * strict, so the earliest artist at the maximum won and nothing could displace
+ * it. "Rok" scores 0.67 against both "Rokas" and "Brook" (Brooke's alias), so
+ * the answer depended purely on which happened to be stored first - the same
+ * input gave a different answer after a reorder. Ties are now broken on
+ * evidence: a prefix relationship first, because a truncation like Rok/Rokas is
+ * the commonest real misspelling and shares no prefix with Brook; then the
+ * smaller length gap; then alphabetically, so the result is at least stable.
+ *
+ * Second, the matched STRING was thrown away and only the artist reported. The
+ * owner was told "looks like Brooke" when the thing that matched was the alias
+ * "Brook" - asked to judge a suggestion without being shown its basis, which is
+ * the same defect the excerpt bug had. `via` now carries the term that matched.
+ */
 export function aliasSuggestions(suggestions: Suggestion[], roster: Roster = readRoster()) {
-  const out: Array<{ candidate: string; artist: string; similarity: number; count: number; reviews: SuggestionReview[] }> = [];
+  const out: Array<{ candidate: string; artist: string; via: string; similarity: number; count: number; reviews: SuggestionReview[] }> = [];
   for (const suggestion of suggestions) {
-    let best: { artist: string; similarity: number } | null = null;
+    const candidate = suggestion.name.toLowerCase();
+    let best: { artist: string; term: string; similarity: number } | null = null;
     for (const artist of roster.artists) {
       for (const term of [artist.name, ...artist.aliases]) {
-        const similarity = ratio(suggestion.name.toLowerCase(), term.toLowerCase());
-        if (!best || similarity > best.similarity) best = { artist: artist.name, similarity };
+        const lower = term.toLowerCase();
+        const similarity = ratio(candidate, lower);
+        if (!best) { best = { artist: artist.name, term, similarity }; continue; }
+        if (similarity > best.similarity) { best = { artist: artist.name, term, similarity }; continue; }
+        if (similarity < best.similarity) continue;
+
+        // Equal score: decide on evidence rather than storage order.
+        const prefix = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
+        const bestLower = best.term.toLowerCase();
+        const isPrefix = prefix(candidate, lower);
+        const bestIsPrefix = prefix(candidate, bestLower);
+        if (isPrefix !== bestIsPrefix) {
+          if (isPrefix) best = { artist: artist.name, term, similarity };
+          continue;
+        }
+        const gap = Math.abs(lower.length - candidate.length);
+        const bestGap = Math.abs(bestLower.length - candidate.length);
+        if (gap !== bestGap) {
+          if (gap < bestGap) best = { artist: artist.name, term, similarity };
+          continue;
+        }
+        // Fully tied on evidence: pick alphabetically so the answer is at least
+        // reproducible, and never a function of insertion order.
+        if (lower < bestLower) best = { artist: artist.name, term, similarity };
       }
     }
     if (best && best.similarity >= ALIAS_THRESHOLD) {
-      out.push({ candidate: suggestion.name, artist: best.artist, similarity: Math.round(best.similarity * 100) / 100, count: suggestion.count, reviews: suggestion.reviews });
+      out.push({
+        candidate: suggestion.name,
+        artist: best.artist,
+        via: best.term,
+        similarity: Math.round(best.similarity * 100) / 100,
+        count: suggestion.count,
+        reviews: suggestion.reviews,
+      });
     }
   }
-  return out.sort((a, b) => b.similarity - a.similarity);
+  // Stable order: strongest first, then alphabetical, so two identical rosters
+  // always render the same list.
+  return out.sort((a, b) => b.similarity - a.similarity || a.candidate.localeCompare(b.candidate));
 }
 
 /**

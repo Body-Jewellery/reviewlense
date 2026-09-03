@@ -13,7 +13,7 @@ import { sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-cla
 import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
 import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } from "../src/lib/time";
 import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, excerptAround, matchArtists, readRoster, studioBreakdown } from "../src/lib/artists";
-import { DEFAULT_SETTINGS, readSettings } from "../src/lib/settings";
+import { DEFAULT_SETTINGS, FILTERS, readSettings } from "../src/lib/settings";
 import { monthCost, monthlyBudget } from "../src/lib/sync-budget";
 import { dayKeyFor } from "../src/lib/time";
 
@@ -694,6 +694,243 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
     assert.deepEqual(readRoster().blocked, [], "nor the blocked list");
     assert.ok(!DEFAULT_ROSTER.artists[0].aliases.includes("injected-alias"), "nested aliases are copied");
     assert.ok(!DEFAULT_ROSTER.artists[0].studios.includes("Nowhere"), "and so are studios - a stray scope would silently drop reviews");
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// --- login throttle, password hashing, same-origin gate (S5/S6, S12, S13, S18, S19) ---
+// Imported here rather than at the top for the reason stated in the cookie block
+// above: app-auth resolves ADMIN_EMAILS at module load.
+{
+  const {
+    LOGIN_MAX_FAILURES,
+    LOGIN_MAX_FAILURES_PER_IP,
+    LOGIN_WINDOW_MS,
+    authenticate,
+    clientIp,
+    isSameOrigin,
+    loginRetryAfterMs,
+    recordLoginFailure,
+    setPassword,
+    trackedLoginKeys,
+  } = await import("../src/lib/app-auth");
+
+  const t0 = Date.UTC(2026, 8, 3, 12, 0, 0);
+  const ip = "203.0.113.9";
+
+  // The lockout still locks.
+  for (let i = 0; i < LOGIN_MAX_FAILURES; i += 1) recordLoginFailure("locked@tishlyon.com", ip, t0);
+  assert.ok(loginRetryAfterMs("locked@tishlyon.com", ip, t0) > 0, "failures up to the limit lock the account");
+  assert.ok(loginRetryAfterMs("locked@tishlyon.com", ip, t0 + LOGIN_WINDOW_MS - 1) > 0, "and stay locked for the whole window");
+
+  // DECAY. The old record was { count, lockedUntil } and count never reset, so
+  // one wrong password every 15 minutes kept a real account locked out for as
+  // long as the process lived - an unauthenticated denial of service.
+  assert.equal(loginRetryAfterMs("locked@tishlyon.com", ip, t0 + LOGIN_WINDOW_MS), 0, "the window slides, so an honest user recovers by waiting");
+  recordLoginFailure("locked@tishlyon.com", ip, t0 + LOGIN_WINDOW_MS);
+  assert.equal(loginRetryAfterMs("locked@tishlyon.com", ip, t0 + LOGIN_WINDOW_MS), 0, "and one late attempt does not re-lock it");
+
+  // PRUNING. Keyed by email with no expiry, the map grew one entry for every
+  // address ever typed at the login form and never gave the memory back.
+  for (let i = 0; i < 200; i += 1) recordLoginFailure(`junk${i}@nowhere.test`, `198.51.100.${i % 250}`, t0);
+  assert.ok(trackedLoginKeys() > 200, "junk addresses are tracked while they are recent");
+  recordLoginFailure("real@tishlyon.com", ip, t0 + 10 * LOGIN_WINDOW_MS);
+  assert.equal(trackedLoginKeys(), 2, "one later attempt sweeps every aged-out key, not just its own");
+
+  // PER IP. Spraying one password across many accounts kept every per-email
+  // counter at 1, so the old limiter never fired.
+  const t1 = t0 + 100 * LOGIN_WINDOW_MS;
+  for (let i = 0; i < LOGIN_MAX_FAILURES_PER_IP; i += 1) recordLoginFailure(`spray${i}@tishlyon.com`, "192.0.2.7", t1);
+  assert.ok(loginRetryAfterMs("never-typed@tishlyon.com", "192.0.2.7", t1) > 0, "one client spraying many accounts is throttled");
+  assert.equal(loginRetryAfterMs("never-typed@tishlyon.com", "198.51.100.4", t1), 0, "and another client is unaffected");
+
+  const request = (headers: Record<string, string>) => new Request("http://reviewlens.test/api/auth/logout", { method: "POST", headers });
+  assert.equal(clientIp(request({ "x-forwarded-for": "203.0.113.9, 70.41.3.18" })), "203.0.113.9", "the client is the first hop in x-forwarded-for");
+  assert.equal(clientIp(request({})), "unknown", "and there is a documented fallback when no proxy set one");
+
+  // CSRF. sameSite: "lax" covers the cross-site POST; it deliberately does not
+  // cover a cross-site top-level GET, which is how /api/auth/google was
+  // reachable from any page on the internet. That one sends no Origin at all.
+  assert.equal(isSameOrigin(request({ origin: "https://evil.example", host: "reviewlens.test" })), false, "a cross-origin POST is rejected");
+  assert.equal(isSameOrigin(request({ origin: "http://reviewlens.test", host: "reviewlens.test" })), true, "a same-origin POST is allowed");
+  assert.equal(isSameOrigin(request({ origin: "https://reviewlens.test", host: "internal:8080", "x-forwarded-host": "reviewlens.test" })), true, "behind a proxy the forwarded host is the real one");
+  assert.equal(isSameOrigin(request({ "sec-fetch-site": "cross-site" })), false, "a cross-site navigation carries no Origin, so Sec-Fetch-Site is the only signal");
+  assert.equal(isSameOrigin(request({ "sec-fetch-site": "same-origin" })), true);
+  assert.equal(isSameOrigin(request({ "sec-fetch-site": "none" })), true, "typed into the address bar is the user's own doing");
+  assert.equal(isSameOrigin(request({ "sec-fetch-site": "same-site" })), false, "a sibling subdomain is not us");
+  assert.equal(isSameOrigin(request({})), true, "curl and the cron job send neither header and must keep working");
+
+  // PASSWORD HASHES. The riskiest change in the set: the live users.json holds
+  // `salt:hash` written with Node's implicit defaults, and if those stop
+  // verifying nobody can sign in.
+  const hashDir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-hash-"));
+  const previousDataDir = process.env.DATA_DIR;
+  const previousCost = process.env.SCRYPT_COST;
+  process.env.DATA_DIR = hashDir;
+  // Deliberately cheap. This pins the format and the upgrade, not the cost.
+  process.env.SCRYPT_COST = "1024";
+  try {
+    const { scryptSync } = await import("node:crypto");
+    const usersPath = path.join(hashDir, "users.json");
+    const salt = "0123456789abcdef0123456789abcdef";
+    const legacyHash = `${salt}:${scryptSync("legacy-password-1", salt, 64).toString("hex")}`;
+    fs.writeFileSync(usersPath, JSON.stringify([{ email: "legacy@tishlyon.com", hash: legacyHash, role: "member" }]));
+
+    const stored = () => {
+      const users = JSON.parse(fs.readFileSync(usersPath, "utf8")) as { email: string; hash: string; passwordChangedAt?: number }[];
+      const found = users.find((user) => user.email === "legacy@tishlyon.com");
+      assert.ok(found, "the legacy account survives reconciliation");
+      return found;
+    };
+
+    assert.equal(authenticate("legacy@tishlyon.com", "legacy-password-1")?.email, "legacy@tishlyon.com", "a salt:hash written before the parameters were recorded must still verify");
+    assert.ok(stored().hash.startsWith("scrypt:1024:8:1:"), "and is transparently upgraded on that login, parameters recorded");
+    assert.equal(stored().passwordChangedAt, undefined, "the upgrade must not stamp passwordChangedAt - the password did not change, so other sessions stay valid");
+    assert.equal(authenticate("legacy@tishlyon.com", "legacy-password-1")?.email, "legacy@tishlyon.com", "the upgraded hash verifies the same password");
+    assert.equal(authenticate("legacy@tishlyon.com", "legacy-password-2"), null, "and still refuses the wrong one");
+
+    // Raising the cost must not invalidate anything already stored.
+    process.env.SCRYPT_COST = "2048";
+    assert.equal(authenticate("legacy@tishlyon.com", "legacy-password-1")?.email, "legacy@tishlyon.com", "a hash made at the previous cost still verifies");
+    assert.ok(stored().hash.startsWith("scrypt:2048:8:1:"), "and is re-hashed at the new cost on that login");
+
+    // A real reset does stamp it, which is what evicts a stolen cookie (S4).
+    setPassword("legacy@tishlyon.com", "member-reset-pass");
+    assert.ok(Number(stored().passwordChangedAt) > 0, "an actual password change stamps passwordChangedAt");
+    assert.equal(authenticate("legacy@tishlyon.com", "member-reset-pass")?.email, "legacy@tishlyon.com");
+
+    // S18: admins are peers, so one admin resetting another's password could
+    // lock the owner out. ADMIN_PASSWORD is the rotation path for those.
+    assert.throws(() => setPassword("hemant@wbj.team", "long-enough-pass"), /ADMIN_PASSWORD/, "an admin password cannot be reset through the members API");
+    assert.equal(authenticate("hemant@wbj.team", "rotated-password")?.role, "admin", "and the refused reset left the admin password working");
+  } finally {
+    if (previousDataDir === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previousDataDir;
+    if (previousCost === undefined) delete process.env.SCRYPT_COST; else process.env.SCRYPT_COST = previousCost;
+    fs.rmSync(hashDir, { recursive: true, force: true });
+  }
+
+  // S12: ADMIN_PASSWORD used to sit in a module-level string for the process's
+  // lifetime, inside the JSON the reconciliation memo compared. Only a digest
+  // is needed to answer "same config as last time".
+  const authSource = fs.readFileSync(path.join(process.cwd(), "src/lib/app-auth.ts"), "utf8");
+  assert.ok(/createHash\("sha256"\)[\s\S]{0,200}ADMIN_PASSWORD/.test(authSource), "the reconciliation memo must digest the config, not retain the plaintext password");
+}
+
+// ---------------------------------------------------------------------------
+// Seed application and suggestion targeting. Added after the live install was
+// found still offering "Rhianna", "Federila" and "Rok" as new names when all
+// three are already evidenced aliases in the shipped seed.
+// ---------------------------------------------------------------------------
+
+{
+  const { aliasSuggestions } = await import("../src/lib/artists");
+
+  // A suggestion must not depend on the order artists happen to be stored in.
+  // "Rok" scores 0.67 against both "Rokas" and Brooke's alias "Brook", and the
+  // strict > comparison let the earliest row win - so the same input answered
+  // "Brooke" or "Rokas" depending purely on insertion order.
+  const brooke = { name: "Brooke", aliases: ["Brook"], studios: [] };
+  const rokas = { name: "Rokas", aliases: [], studios: [] };
+  const rok = [{ name: "Rok", count: 1, studios: [], reviews: [] }];
+  const forward = aliasSuggestions(rok as never, { artists: [brooke, rokas], blocked: [], updatedAt: null });
+  const reversed = aliasSuggestions(rok as never, { artists: [rokas, brooke], blocked: [], updatedAt: null });
+  assert.equal(forward[0].artist, reversed[0].artist, "the same roster in a different order must give the same answer");
+  assert.equal(forward[0].artist, "Rokas", "and a prefix match beats an equal-scoring non-prefix");
+  // The matched term has to travel with the suggestion. Telling the owner "Rok
+  // looks like Brooke" when the string that matched was "Brook" asks them to
+  // confirm a merge without showing what it was based on.
+  assert.equal(forward[0].via, "Rokas");
+  const brookOnly = aliasSuggestions(rok as never, { artists: [brooke], blocked: [], updatedAt: null });
+  assert.equal(brookOnly[0].via, "Brook", "when an alias is what matched, the alias is what is reported");
+  assert.equal(brookOnly[0].artist, "Brooke", "while the merge target stays the canonical name");
+}
+
+{
+  // merge-seed must be additive, and it is exercised through the REAL function
+  // rather than a copy of its logic. A replicated version drifted immediately -
+  // the copy forgot the blocked check and reinstated a rejected name.
+  const { mergeSeed, unevidencedTerms } = await import("../src/lib/artists");
+  const stale = {
+    artists: [
+      { name: "Rianna", aliases: ["Rihanna"], studios: [] },
+      { name: "Rokas", aliases: [], studios: [] },
+      { name: "Marguerite", aliases: ["Maggie"], studios: ["Edinburgh"] },
+    ],
+    blocked: ["Paige"],
+    updatedAt: null,
+  };
+
+  const first = mergeSeed(stale);
+  const merged = first.roster;
+
+  const marg = merged.artists.find((a) => a.name === "Marguerite");
+  assert.ok(marg, "an artist the owner added must survive the merge");
+  assert.deepEqual(marg!.aliases, ["Maggie"], "with their aliases");
+  assert.deepEqual(marg!.studios, ["Edinburgh"], "and their scoping - an imported scope would silently drop reviews");
+  assert.deepEqual(merged.blocked, ["Paige"], "the rejected list is untouched");
+  assert.ok(!merged.artists.some((a) => a.name === "Paige"), "and a rejected name is never reintroduced");
+  assert.ok(first.skippedBlocked.includes("Paige"), "the skip is reported, not silent");
+  assert.ok(merged.artists.some((a) => a.name === "Rokas" && a.aliases.includes("Rok")), "the seed's evidenced aliases are added");
+  assert.ok(merged.artists.find((a) => a.name === "Rianna")!.aliases.includes("Rhianna"), "onto artists that already exist");
+  assert.equal(stale.artists.length, 3, "the input roster is not mutated");
+
+  // No term may end up owned by two artists: matchArtists tests every term
+  // independently, so a shared term credits both people for one piercing.
+  const owners = new Map<string, string>();
+  for (const artist of merged.artists) {
+    for (const term of [artist.name, ...artist.aliases]) {
+      const key = term.toLowerCase();
+      assert.ok(
+        !owners.has(key) || owners.get(key) === artist.name,
+        `merge-seed must not give "${term}" to both ${owners.get(key)} and ${artist.name}`,
+      );
+      owners.set(key, artist.name);
+    }
+  }
+
+  // Applying it twice must change nothing the second time.
+  const second = mergeSeed(merged);
+  assert.deepEqual(second.addedArtists, [], "merge-seed is idempotent: no artists added twice");
+  assert.deepEqual(second.addedAliases, [], "nor aliases");
+  assert.equal(JSON.stringify(second.roster), JSON.stringify(merged), "and the roster is unchanged");
+
+  // The fabricated aliases that are still on live rosters must be reportable.
+  const dead = unevidencedTerms(
+    { artists: [{ name: "Izzy", aliases: ["Izzie", "Issy"], studios: [] }], blocked: [], updatedAt: null },
+    [{ text: "izzy was lovely" }],
+  );
+  assert.deepEqual(dead.map((d) => d.term).sort(), ["Issy", "Izzie"], "an alias in no review is flagged");
+  assert.ok(!dead.some((d) => d.term === "Izzy"), "and one that does occur is not");
+}
+
+{
+  // The owner's view defaults. "Priority" as a landing filter hides every 1- and
+  // 2-star review, so the shipped default must not be it.
+  assert.equal(DEFAULT_SETTINGS.view.defaultFilter, "All reviews", "the default landing view hides nothing");
+  assert.ok(FILTERS.includes(DEFAULT_SETTINGS.view.defaultFilter as (typeof FILTERS)[number]));
+  // A saved value outside the allowed set must fall back rather than break the
+  // dashboard, and a blank number must not become NaN.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-view-"));
+  const previous = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  try {
+    const { writeSettings, readSettings: read } = await import("../src/lib/settings");
+    // A non-numeric or out-of-range window must fall back, not poison the
+    // comparison. Note Number("") is 0, and 0 is a legitimate value here
+    // meaning "all time" - so a blank is a choice, not a fault.
+    writeSettings({ ...DEFAULT_SETTINGS, view: { defaultFilter: "Nonsense", defaultWindowDays: "soon" } } as never);
+    const back = read();
+    assert.equal(back.view.defaultFilter, "All reviews", "an unknown filter falls back");
+    assert.equal(back.view.defaultWindowDays, 60, "and a non-numeric window falls back rather than becoming NaN");
+    writeSettings({ ...DEFAULT_SETTINGS, view: { defaultFilter: "Priority", defaultWindowDays: -5 } } as never);
+    assert.equal(read().view.defaultWindowDays, 60, "a negative window falls back");
+    writeSettings({ ...DEFAULT_SETTINGS, view: { defaultFilter: "Priority", defaultWindowDays: 99999 } } as never);
+    assert.equal(read().view.defaultWindowDays, 60, "and so does an absurd one");
+    writeSettings({ ...DEFAULT_SETTINGS, view: { defaultFilter: "Negative", defaultWindowDays: 0 } } as never);
+    assert.equal(read().view.defaultFilter, "Negative", "a real choice is kept");
+    assert.equal(read().view.defaultWindowDays, 0, "and 0 means all time, not missing");
   } finally {
     if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
     fs.rmSync(dir, { recursive: true, force: true });
