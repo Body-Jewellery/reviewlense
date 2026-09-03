@@ -250,7 +250,25 @@ export function candidateNames(text: string): string[] {
   return [...out];
 }
 
-export type Suggestion = { name: string; count: number; studios: string[]; example: string };
+/** One review that proposed this name, trimmed to the sentence around it. */
+export type SuggestionReview = { author: string; studio: string; date: string; excerpt: string };
+
+export type Suggestion = { name: string; count: number; studios: string[]; reviews: SuggestionReview[] };
+
+/** How many example reviews to carry per suggestion. Enough to judge, not a dump. */
+const EXAMPLES_PER_SUGGESTION = 6;
+
+/**
+ * A window of text around the first mention, so the reason a name was proposed is
+ * visible without shipping the whole review.
+ */
+export function excerptAround(text: string, name: string, radius = 90) {
+  const at = text.search(new RegExp(`\b${escapeRe(name)}\b`, "i"));
+  if (at < 0) return text.slice(0, radius * 2).trim();
+  const start = Math.max(0, at - radius);
+  const end = Math.min(text.length, at + name.length + radius);
+  return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
+}
 
 /**
  * Names the grammar proposes that are not already on the roster or blocked.
@@ -258,7 +276,7 @@ export type Suggestion = { name: string; count: number; studios: string[]; examp
  * mis-parses without needing a smarter grammar.
  */
 export function discoverArtists(
-  reviews: Array<{ text: string; studio: string }>,
+  reviews: Array<{ text: string; studio: string; author?: string; date?: string }>,
   roster: Roster = readRoster(),
   minCount = 2,
 ): Suggestion[] {
@@ -269,21 +287,30 @@ export function discoverArtists(
   }
   for (const blocked of roster.blocked) known.add(blocked.toLowerCase());
 
-  const tally = new Map<string, { count: number; studios: Set<string>; example: string }>();
+  const tally = new Map<string, { count: number; studios: Set<string>; reviews: SuggestionReview[] }>();
   for (const review of reviews) {
     for (const name of candidateNames(review.text || "")) {
       if (known.has(name.toLowerCase())) continue;
-      const entry = tally.get(name) || { count: 0, studios: new Set<string>(), example: "" };
+      const entry = tally.get(name) || { count: 0, studios: new Set<string>(), reviews: [] };
       entry.count += 1;
       entry.studios.add(review.studio);
-      if (!entry.example) entry.example = (review.text || "").slice(0, 160);
+      // count keeps rising past the cap so "6x" stays honest while only a few
+      // examples travel to the client.
+      if (entry.reviews.length < EXAMPLES_PER_SUGGESTION) {
+        entry.reviews.push({
+          author: review.author || "Google reviewer",
+          studio: review.studio,
+          date: review.date || "",
+          excerpt: excerptAround(review.text || "", name),
+        });
+      }
       tally.set(name, entry);
     }
   }
 
   return [...tally.entries()]
     .filter(([, e]) => e.count >= minCount)
-    .map(([name, e]) => ({ name, count: e.count, studios: [...e.studios], example: e.example }))
+    .map(([name, e]) => ({ name, count: e.count, studios: [...e.studios], reviews: e.reviews }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
@@ -293,7 +320,7 @@ export function discoverArtists(
  * than a new artist, which is what stops one person fragmenting the leaderboard.
  */
 export function aliasSuggestions(suggestions: Suggestion[], roster: Roster = readRoster()) {
-  const out: Array<{ candidate: string; artist: string; similarity: number; count: number }> = [];
+  const out: Array<{ candidate: string; artist: string; similarity: number; count: number; reviews: SuggestionReview[] }> = [];
   for (const suggestion of suggestions) {
     let best: { artist: string; similarity: number } | null = null;
     for (const artist of roster.artists) {
@@ -303,7 +330,7 @@ export function aliasSuggestions(suggestions: Suggestion[], roster: Roster = rea
       }
     }
     if (best && best.similarity >= 0.6) {
-      out.push({ candidate: suggestion.name, artist: best.artist, similarity: Math.round(best.similarity * 100) / 100, count: suggestion.count });
+      out.push({ candidate: suggestion.name, artist: best.artist, similarity: Math.round(best.similarity * 100) / 100, count: suggestion.count, reviews: suggestion.reviews });
     }
   }
   return out.sort((a, b) => b.similarity - a.similarity);

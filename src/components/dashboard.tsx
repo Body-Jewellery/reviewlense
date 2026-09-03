@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { AppUser } from "@/lib/app-auth";
 import type { StoredLocation, StoredReview } from "@/lib/store";
@@ -151,6 +152,51 @@ type Studio = { name: string; count: number; tone: string; business?: string; ur
  */
 const artistsOf = (review: Review) => review.artists || [];
 
+type SuggestionReview = { author: string; studio: string; date: string; excerpt: string };
+
+/**
+ * Highlights the proposed name inside the excerpt so the match is obvious.
+ * Index-based rather than regex-based: a name goes straight into the pattern, so
+ * a regex would need escaping and gets it wrong the moment a name contains one
+ * of its metacharacters.
+ */
+function Excerpt({ text, name }: { text: string; name: string }) {
+  const haystack = text.toLowerCase();
+  const needle = name.toLowerCase();
+  if (!needle) return <>{text}</>;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let at = haystack.indexOf(needle);
+  while (at >= 0) {
+    if (at > cursor) parts.push(text.slice(cursor, at));
+    parts.push(<mark key={`${at}`}>{text.slice(at, at + name.length)}</mark>);
+    cursor = at + name.length;
+    at = haystack.indexOf(needle, cursor);
+  }
+  parts.push(text.slice(cursor));
+  return <>{parts}</>;
+}
+
+/**
+ * The reviews that proposed a name. Shown on demand rather than on hover: there
+ * is no hover on a phone, and six excerpts do not fit in a tooltip.
+ */
+function Evidence({ name, reviews, count }: { name: string; reviews: SuggestionReview[]; count: number }) {
+  if (!reviews?.length) return null;
+  return (
+    <div className="evidence">
+      {reviews.map((review, index) => (
+        <p key={`${name}-${index}`}>
+          <b>{review.author}</b>
+          <small>{review.studio}{review.date ? ` · ${review.date}` : ""}</small>
+          <span><Excerpt text={review.excerpt} name={name} /></span>
+        </p>
+      ))}
+      {count > reviews.length && <p className="evidence-more">+{count - reviews.length} more not shown</p>}
+    </div>
+  );
+}
+
 const tishLyonLocations: Studio[] = [
   { name: "Oxford Street", count: 0, tone: "coral", business: "Tish Lyon" },
   { name: "Liverpool", count: 0, tone: "blue", business: "Tish Lyon" },
@@ -247,10 +293,11 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [showAdmin, setShowAdmin] = useState(false);
   const [showArtists, setShowArtists] = useState(false);
   const [newArtist, setNewArtist] = useState("");
+  const [openEvidence, setOpenEvidence] = useState("");
   const [roster, setRoster] = useState<{
     roster: { artists: Array<{ name: string; aliases: string[] }>; blocked: string[] };
-    suggestions: Array<{ name: string; count: number; studios: string[] }>;
-    aliasCandidates: Array<{ candidate: string; artist: string; similarity: number; count: number }>;
+    suggestions: Array<{ name: string; count: number; studios: string[]; reviews: SuggestionReview[] }>;
+    aliasCandidates: Array<{ candidate: string; artist: string; similarity: number; count: number; reviews: SuggestionReview[] }>;
     duplicates: Array<{ a: string; b: string; similarity: number }>;
   } | null>(null);
   const [members, setMembers] = useState<{ email: string; role: string }[]>([]);
@@ -718,11 +765,21 @@ export default function Dashboard({ user }: { user: AppUser }) {
                 <p className="artists-note">Merging keeps one leaderboard row per person instead of splitting them.</p>
                 <div className="artists-list">
                   {roster.aliasCandidates.map((candidate) => (
-                    <div className="artists-row" key={`alias-${candidate.candidate}`}>
-                      <div><b>{candidate.candidate}</b><small>{candidate.count}&times; · looks like {candidate.artist}</small></div>
+                    <div className={`artists-row${openEvidence === `alias-${candidate.candidate}` ? " expanded" : ""}`} key={`alias-${candidate.candidate}`}>
+                      <div>
+                        <b>{candidate.candidate}</b>
+                        <button
+                          className="evidence-toggle"
+                          onClick={() => setOpenEvidence(openEvidence === `alias-${candidate.candidate}` ? "" : `alias-${candidate.candidate}`)}
+                          aria-expanded={openEvidence === `alias-${candidate.candidate}`}
+                        >
+                          {candidate.count}&times; · looks like {candidate.artist} · {openEvidence === `alias-${candidate.candidate}` ? "hide reviews" : "show reviews"}
+                        </button>
+                      </div>
                       <button onClick={() => rosterAction("alias", candidate.candidate, candidate.artist)}>Merge into {candidate.artist}</button>
                       <button className="ghost" onClick={() => rosterAction("add", candidate.candidate)}>Separate person</button>
                       <button className="ghost" onClick={() => rosterAction("block", candidate.candidate)}>Not a name</button>
+                      {openEvidence === `alias-${candidate.candidate}` && <Evidence name={candidate.candidate} reviews={candidate.reviews} count={candidate.count} />}
                     </div>
                   ))}
                 </div>
@@ -735,10 +792,20 @@ export default function Dashboard({ user }: { user: AppUser }) {
                 <p className="artists-note">Named at least twice. Nothing here affects a KPI until you add it.</p>
                 <div className="artists-list">
                   {roster.suggestions.filter((suggestion) => !roster.aliasCandidates.some((c) => c.candidate === suggestion.name)).map((suggestion) => (
-                    <div className="artists-row" key={`sugg-${suggestion.name}`}>
-                      <div><b>{suggestion.name}</b><small>{suggestion.count}&times; · {suggestion.studios.join(", ")}</small></div>
+                    <div className={`artists-row${openEvidence === `sugg-${suggestion.name}` ? " expanded" : ""}`} key={`sugg-${suggestion.name}`}>
+                      <div>
+                        <b>{suggestion.name}</b>
+                        <button
+                          className="evidence-toggle"
+                          onClick={() => setOpenEvidence(openEvidence === `sugg-${suggestion.name}` ? "" : `sugg-${suggestion.name}`)}
+                          aria-expanded={openEvidence === `sugg-${suggestion.name}`}
+                        >
+                          {suggestion.count}&times; · {suggestion.studios.join(", ")} · {openEvidence === `sugg-${suggestion.name}` ? "hide reviews" : "show reviews"}
+                        </button>
+                      </div>
                       <button onClick={() => rosterAction("add", suggestion.name)}>Add</button>
                       <button className="ghost" onClick={() => rosterAction("block", suggestion.name)}>Not a name</button>
+                      {openEvidence === `sugg-${suggestion.name}` && <Evidence name={suggestion.name} reviews={suggestion.reviews} count={suggestion.count} />}
                     </div>
                   ))}
                 </div>

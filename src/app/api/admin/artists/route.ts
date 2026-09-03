@@ -14,7 +14,7 @@ async function requireAdmin() {
 }
 
 function payload(roster: Roster) {
-  const reviews = readWorkspace().reviews.map((review) => ({ text: review.text, studio: review.studio }));
+  const reviews = readWorkspace().reviews.map((review) => ({ text: review.text, studio: review.studio, author: review.author, date: review.date }));
   const suggestions = discoverArtists(reviews, roster);
   return {
     roster,
