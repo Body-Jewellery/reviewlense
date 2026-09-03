@@ -1151,4 +1151,45 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.deepEqual(matchArtists("I will be back", hired), [], "and his guard keeps the verb out");
 }
 
+// ---------------------------------------------------------------------------
+// The pending-decision counts behind the sidebar badge. The panel could not
+// prompt anyone to open it: the suggestion count lived inside the modal, and
+// one-mention names were hidden behind a toggle on top of that, so a real
+// artist could sit unconfirmed indefinitely with nothing on screen saying so.
+// ---------------------------------------------------------------------------
+
+{
+  const reviews = [
+    // Twice-named, so it shows at the default threshold.
+    { text: "Marguerite was lovely", studio: "Liverpool" },
+    { text: "pierced by Marguerite today", studio: "Liverpool" },
+    // Named once, so the panel hides it until the toggle is on.
+    { text: "Ottoline was lovely", studio: "Trafford" },
+  ];
+  const empty = { artists: [], blocked: [], distinctPairs: [], updatedAt: null };
+
+  const atTwo = discoverArtists(reviews, empty, 2);
+  const atOne = discoverArtists(reviews, empty, 1);
+  assert.deepEqual(atTwo.map((s) => s.name), ["Marguerite"], "two mentions shows by default");
+  assert.deepEqual(atOne.map((s) => s.name).sort(), ["Marguerite", "Ottoline"], "one mention needs the toggle");
+
+  // The badge's arithmetic. mentionedOnce is a subtraction, so it has to equal
+  // the number of suggestions that really do have a single mention - otherwise
+  // the badge would either double-count or hide the very names it exists for.
+  const mentionedOnce = atOne.length - atTwo.length;
+  assert.equal(mentionedOnce, atOne.filter((s) => s.count === 1).length, "mentionedOnce counts exactly the single-mention names");
+  assert.equal(mentionedOnce, 1);
+  assert.equal(atTwo.length + mentionedOnce, atOne.length, "and the two figures reconcile");
+
+  // Confirming a name must take it off the badge.
+  const confirmed = { ...empty, artists: [{ name: "Ottoline", aliases: [], studios: [] }] };
+  assert.equal(discoverArtists(reviews, confirmed, 1).length, 1, "a confirmed name stops being pending");
+  // So must rejecting one.
+  const rejected = { ...empty, blocked: ["Ottoline"] };
+  assert.equal(discoverArtists(reviews, rejected, 1).length, 1, "and so does a rejected one");
+  // Both handled, nothing left.
+  const both = { artists: [{ name: "Marguerite", aliases: [], studios: [] }], blocked: ["Ottoline"], distinctPairs: [], updatedAt: null };
+  assert.equal(discoverArtists(reviews, both, 1).length, 0, "with every name decided, the badge is empty");
+}
+
 console.log("selfcheck OK");

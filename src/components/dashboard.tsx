@@ -362,6 +362,29 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [scopeFor, setScopeFor] = useState("");
   /** Why the roster is absent, so the modal can say so instead of not rendering. */
   const [showRareNames, setShowRareNames] = useState(false);
+  /**
+   * Counts of roster decisions waiting, loaded with the page rather than when
+   * the panel opens. The suggestion count used to live inside the modal, so the
+   * only way to learn that names needed a decision was to go and look - and
+   * one-mention names were hidden behind a toggle on top of that.
+   */
+  const [pending, setPending] = useState<{
+    artists: number;
+    suggestions: number;
+    mentionedOnce: number;
+    duplicates: number;
+    settled: number;
+    unevidenced: number;
+  } | null>(null);
+
+  const loadPending = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/artists/pending");
+      if (response.ok) setPending(await response.json() as never);
+    } catch {
+      // A missing badge is better than a broken dashboard.
+    }
+  }, []);
   /** Sends the capitalisation guard for one artist. */
   async function setCapitalGuard(artist: string, on: boolean) {
     const response = await fetch(`/api/admin/artists${showRareNames ? "?min=1" : ""}`, {
@@ -373,6 +396,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
     if (!response.ok) { setToast(data.error || "Could not change the matching rule."); return; }
     setRoster(data);
     void loadData();
+    void loadPending();
     setToast(on
       ? `${artist} now only counts when written with a capital.`
       : `${artist} now counts however it is written.`);
@@ -538,12 +562,15 @@ export default function Dashboard({ user }: { user: AppUser }) {
       }
       if (user.role === "admin") {
         fetch("/api/sync/status").then((response) => (response.ok ? response.json() : null)).then(setSyncStatus).catch(() => {});
+        // Separate call on purpose: sync/status reaches out to Apify, and a
+        // slow third party should not take the roster badge down with it.
+        void loadPending();
       }
       fetch("/api/auth/google/status").then((response) => response.json()).then((data: { connected?: boolean }) => setConnected(Boolean(data.connected))).catch(() => setConnected(false));
       loadData().finally(() => setLoading(false));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [user.role, loadData]);
+  }, [user.role, loadData, loadPending]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -983,6 +1010,18 @@ export default function Dashboard({ user }: { user: AppUser }) {
       setSyncing(false);
       if (user.role === "admin") {
         fetch("/api/sync/status").then((response) => (response.ok ? response.json() : null)).then(setSyncStatus).catch(() => {});
+        // New reviews can name people nobody has confirmed yet, which is the
+        // whole point of checking after a sync rather than only on load.
+        const was = pending;
+        void loadPending().then(() => {
+          setPending((now) => {
+            const gained = (now?.suggestions ?? 0) - (was?.suggestions ?? 0);
+            if (gained > 0) {
+              setToast(`${gained} new name${gained === 1 ? "" : "s"} found in the new reviews - Settings, Artists to decide.`);
+            }
+            return now;
+          });
+        });
       }
     }
   }
@@ -1054,6 +1093,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
       // Artists are matched server side, so the corpus has to be refetched for
       // the change to reach the feed, the ranking and the mention cards.
       await loadData();
+      void loadPending();
       const applied = data.applied || {};
       if (mode === "reseed") {
         setToast(`Roster replaced with the seed: ${applied.artistsAfter} artists.`);
@@ -1124,6 +1164,8 @@ function describeRosterAction(action: string, name: string, into?: string) {
       // Artists are matched server-side, so the reviews have to be refetched for
       // the change to reach the feed, the ranking and the mention cards.
       void loadData();
+      // The badge counts what is outstanding, so acting on one has to update it.
+      void loadPending();
       setToast(describeRosterAction(action, name, into));
     } else {
       setToast(data.error || "Could not update the roster.");
@@ -1140,6 +1182,7 @@ function describeRosterAction(action: string, name: string, into?: string) {
     if (response.ok) {
       setRoster(data);
       void loadData();
+      void loadPending();
       setToast(studios.length ? `${artist} limited to ${studios.join(", ")}.` : `${artist} now counts at every studio.`);
     } else {
       setToast(data.error || "Could not change the studios.");
@@ -1211,7 +1254,30 @@ function describeRosterAction(action: string, name: string, into?: string) {
           {anyBranchShort && <p className="count-key"><em>held here</em> / on Google</p>}
         </div>}
         <div className="sidebar-bottom">
-          <button className="settings" onClick={() => setShowSettings(true)}>⚙ Settings</button>
+          <button className="settings" onClick={() => setShowSettings(true)}>
+            ⚙ Settings
+            {/* The prompt that did not exist: a real artist could sit
+                unconfirmed indefinitely with nothing on screen saying so. */}
+            {(() => {
+              if (!pending) return null;
+              // One-mention names count too. They are hidden behind a toggle in
+              // the panel, and five of the fourteen sitting there turned out to
+              // be real staff - invisible is exactly the problem being fixed.
+              const parts = [
+                pending.suggestions && `${pending.suggestions} name${pending.suggestions === 1 ? "" : "s"} found in reviews`,
+                pending.mentionedOnce && `${pending.mentionedOnce} mentioned only once`,
+                pending.duplicates && `${pending.duplicates} possible duplicate${pending.duplicates === 1 ? "" : "s"}`,
+                pending.unevidenced && `${pending.unevidenced} spelling${pending.unevidenced === 1 ? "" : "s"} that match nothing`,
+              ].filter(Boolean) as string[];
+              const total = pending.suggestions + pending.mentionedOnce + pending.duplicates;
+              if (!total) return null;
+              return (
+                <span className="settings-badge" title={`Artists: ${parts.join(", ")}`}>
+                  {total}
+                </span>
+              );
+            })()}
+          </button>
           <div className="profile"><span className="avatar">{(user.email[0] || "U").toUpperCase()}</span><span><b>{greeting}</b><small>{user.email} · {user.role === "admin" ? "Admin" : "Member"}</small></span><button className="signout" onClick={logout}>Sign out</button></div>
         </div>
       </aside>
@@ -1653,7 +1719,26 @@ function describeRosterAction(action: string, name: string, into?: string) {
               )}
               {user.role === "admin" && (
                 <div className="settings-row">
-                  <div><b>Artists</b><small>{roster ? `${roster.roster.artists.length} on the roster${roster.suggestions.length ? ` · ${roster.suggestions.length} suggested` : ""}` : "Who counts as an artist in every KPI"}</small></div>
+                  <div>
+                    <b>Artists</b>
+                    {/*
+                      Reads from `pending`, which loads with the page, not from
+                      `roster`, which only loads once the panel has been opened.
+                      Sourcing it from `roster` meant the count that should
+                      prompt you to look was only visible after you had looked.
+                    */}
+                    <small>
+                      {pending
+                        ? [
+                            `${pending.artists} on the roster`,
+                            pending.suggestions ? `${pending.suggestions} name${pending.suggestions === 1 ? "" : "s"} need${pending.suggestions === 1 ? "s" : ""} a decision` : "",
+                            pending.duplicates ? `${pending.duplicates} possible duplicate${pending.duplicates === 1 ? "" : "s"}` : "",
+                            pending.mentionedOnce ? `${pending.mentionedOnce} mentioned only once` : "",
+                            pending.unevidenced ? `${pending.unevidenced} spelling${pending.unevidenced === 1 ? "" : "s"} in no review` : "",
+                          ].filter(Boolean).join(" · ")
+                        : "Who counts as an artist in every KPI"}
+                    </small>
+                  </div>
                   <button className="settings-action" onClick={() => { loadRoster(); setShowSettings(false); setShowArtists(true); }}>Manage</button>
                 </div>
               )}
