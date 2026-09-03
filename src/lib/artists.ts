@@ -32,6 +32,13 @@ export type RosterArtist = {
   name: string;
   /** Misspellings and nicknames that mean the same person. */
   aliases: string[];
+  /**
+   * Studios this artist works at. EMPTY MEANS EVERY STUDIO, which is the
+   * default on purpose: scoping a name to the wrong branch causes splitting -
+   * one artist who covers two shops becomes two rows - and that is the mirror
+   * of the alias problem. Nothing is scoped until someone chooses to scope it.
+   */
+  studios: string[];
 };
 
 export type Roster = {
@@ -98,27 +105,27 @@ const file = () => path.join(process.env.DATA_DIR || ".data", "artists.json");
  */
 export const DEFAULT_ROSTER: Roster = {
   artists: [
-    { name: "Gemma", aliases: [] },
-    { name: "Jemma", aliases: [] },
-    { name: "Izzy", aliases: ["Izzie", "Izzi", "Issy"] },
-    { name: "Stephanie", aliases: ["Steph"] },
-    { name: "Shannon", aliases: [] },
-    { name: "Rianna", aliases: ["Rihanna", "Riana"] },
-    { name: "Brooke", aliases: ["Brook"] },
-    { name: "Molly", aliases: ["Mollie"] },
-    { name: "Boo", aliases: [] },
-    { name: "Mia", aliases: [] },
-    { name: "Fiona", aliases: [] },
-    { name: "Hannah", aliases: ["Hanna"] },
-    { name: "Courtney", aliases: [] },
-    { name: "Beatrice", aliases: [] },
-    { name: "Federica", aliases: [] },
-    { name: "Rokas", aliases: [] },
-    { name: "Tyler", aliases: [] },
-    { name: "Yumi", aliases: [] },
-    { name: "Jade", aliases: [] },
-    { name: "Holly", aliases: [] },
-    { name: "Inka", aliases: [] },
+    { name: "Gemma", aliases: [], studios: [] },
+    { name: "Jemma", aliases: [], studios: [] },
+    { name: "Izzy", aliases: ["Izzie", "Izzi", "Issy"], studios: [] },
+    { name: "Stephanie", aliases: ["Steph"], studios: [] },
+    { name: "Shannon", aliases: [], studios: [] },
+    { name: "Rianna", aliases: ["Rihanna", "Riana"], studios: [] },
+    { name: "Brooke", aliases: ["Brook"], studios: [] },
+    { name: "Molly", aliases: ["Mollie"], studios: [] },
+    { name: "Boo", aliases: [], studios: [] },
+    { name: "Mia", aliases: [], studios: [] },
+    { name: "Fiona", aliases: [], studios: [] },
+    { name: "Hannah", aliases: ["Hanna"], studios: [] },
+    { name: "Courtney", aliases: [], studios: [] },
+    { name: "Beatrice", aliases: [], studios: [] },
+    { name: "Federica", aliases: [], studios: [] },
+    { name: "Rokas", aliases: [], studios: [] },
+    { name: "Tyler", aliases: [], studios: [] },
+    { name: "Yumi", aliases: [], studios: [] },
+    { name: "Jade", aliases: [], studios: [] },
+    { name: "Holly", aliases: [], studios: [] },
+    { name: "Inka", aliases: [], studios: [] },
   ],
   blocked: [],
   updatedAt: null,
@@ -131,7 +138,11 @@ export function readRoster(): Roster {
     return {
       artists: parsed.artists
         .filter((a) => a && typeof a.name === "string" && a.name.trim())
-        .map((a) => ({ name: a.name.trim(), aliases: Array.isArray(a.aliases) ? a.aliases.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [] })),
+        .map((a) => ({
+          name: a.name.trim(),
+          aliases: Array.isArray(a.aliases) ? a.aliases.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [],
+          studios: Array.isArray(a.studios) ? a.studios.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [],
+        })),
       blocked: Array.isArray(parsed.blocked) ? parsed.blocked.filter((b) => typeof b === "string") : [],
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
     };
@@ -150,9 +161,13 @@ const escapeRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
  * Every term that resolves to a canonical name, longest first so a longer alias
  * cannot be shadowed by a shorter one it contains.
  */
-function lookupTerms(roster: Roster) {
+function lookupTerms(roster: Roster, studio?: string) {
   const terms: Array<{ term: string; canonical: string }> = [];
   for (const artist of roster.artists) {
+    // An artist with no studios matches everywhere. One with studios only
+    // matches reviews from those studios - which is how two people sharing a
+    // name at different branches stay separate.
+    if (studio && artist.studios.length && !artist.studios.some((s) => s.toLowerCase() === studio.toLowerCase())) continue;
     terms.push({ term: artist.name, canonical: artist.name });
     for (const alias of artist.aliases) terms.push({ term: alias, canonical: artist.name });
   }
@@ -167,12 +182,14 @@ function lookupTerms(roster: Roster) {
  * with the wrong topic. Possessives ("Izzy's") match because the apostrophe is a
  * boundary.
  */
-export function matchArtists(text: string, roster: Roster = readRoster()): string[] {
+export function matchArtists(text: string, roster: Roster = readRoster(), studio?: string): string[] {
   if (!text) return [];
   const blocked = new Set(roster.blocked.map((b) => b.toLowerCase()));
   const found = new Set<string>();
 
-  for (const { term, canonical } of lookupTerms(roster)) {
+  // Omitting studio deliberately ignores scoping - used by the studio breakdown,
+  // which has to see where a name appears before anyone decides how to scope it.
+  for (const { term, canonical } of lookupTerms(roster, studio)) {
     if (blocked.has(term.toLowerCase())) continue;
     // An ambiguous name must appear capitalised to count; anything else may be
     // written in lower case, which reviewers do constantly.
@@ -312,6 +329,42 @@ export function discoverArtists(
     .filter(([, e]) => e.count >= minCount)
     .map(([name, e]) => ({ name, count: e.count, studios: [...e.studios], reviews: e.reviews }))
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/**
+ * Where each rostered artist's name actually appears, ignoring current scoping.
+ *
+ * This is evidence for the operator, not a rule. A name at two studios might be
+ * one artist covering both or two people sharing a first name, and nothing in a
+ * Google review distinguishes those - so the counts are shown and the decision
+ * is left alone.
+ */
+export function studioBreakdown(
+  reviews: Array<{ text: string; studio: string }>,
+  roster: Roster = readRoster(),
+) {
+  const perArtist = new Map<string, Map<string, number>>();
+  for (const review of reviews) {
+    // No studio argument: scoping is deliberately ignored here.
+    for (const name of matchArtists(review.text || "", roster, undefined)) {
+      const studios = perArtist.get(name) || new Map<string, number>();
+      studios.set(review.studio, (studios.get(review.studio) || 0) + 1);
+      perArtist.set(name, studios);
+    }
+  }
+  return roster.artists.map((artist) => {
+    const studios = [...(perArtist.get(artist.name) || new Map<string, number>()).entries()]
+      .map(([studio, count]) => ({ studio, count }))
+      .sort((a, b) => b.count - a.count);
+    return {
+      name: artist.name,
+      scoped: artist.studios,
+      studios,
+      // A hint only. Two studios can mean one artist covering both, or two
+      // people - the operator decides, and the default stays unscoped.
+      multiStudio: studios.length > 1,
+    };
+  });
 }
 
 /**

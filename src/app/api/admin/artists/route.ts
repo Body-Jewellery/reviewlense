@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { appUser } from "@/lib/app-auth";
 import { readWorkspace } from "@/lib/store";
-import { aliasSuggestions, discoverArtists, duplicateSuggestions, readRoster, writeRoster } from "@/lib/artists";
+import { aliasSuggestions, discoverArtists, duplicateSuggestions, readRoster, studioBreakdown, writeRoster } from "@/lib/artists";
 import type { Roster } from "@/lib/artists";
 
 /**
@@ -26,6 +26,10 @@ function payload(roster: Roster) {
     // Existing entries similar enough to be one person. Confirmation only:
     // Holly and Molly score alike and are different people.
     duplicates: duplicateSuggestions(roster),
+    // Where each artist's name actually shows up, so scoping is a decision made
+    // against evidence rather than a rule applied blindly.
+    studioUsage: studioBreakdown(reviews, roster),
+    knownStudios: [...new Set(readWorkspace().locations.map((l) => l.name))],
   };
 }
 
@@ -39,7 +43,7 @@ export async function POST(request: Request) {
   const denied = await requireAdmin();
   if (denied) return denied;
 
-  const body = await request.json().catch(() => null) as { action?: string; name?: string; alias?: string; into?: string } | null;
+  const body = await request.json().catch(() => null) as { action?: string; name?: string; alias?: string; into?: string; studios?: string[] } | null;
   const action = body?.action;
   const name = body?.name?.trim();
   if (!action || !name) return NextResponse.json({ error: "An action and a name are required." }, { status: 400 });
@@ -53,7 +57,7 @@ export async function POST(request: Request) {
     if (action === "add") {
       if (name.length < 2) throw new Error("A name needs at least two characters.");
       if (known(name)) throw new Error(`${name} is already on the roster.`);
-      roster.artists.push({ name, aliases: [] });
+      roster.artists.push({ name, aliases: [], studios: [] });
       roster.blocked = roster.blocked.filter((b) => b.toLowerCase() !== name.toLowerCase());
     } else if (action === "remove") {
       roster.artists = roster.artists.filter((a) => a.name.toLowerCase() !== name.toLowerCase());
@@ -79,6 +83,12 @@ export async function POST(request: Request) {
         roster.artists = roster.artists.filter((a) => a.name.toLowerCase() !== name.toLowerCase());
       }
       if (!target.aliases.some((x) => x.toLowerCase() === name.toLowerCase())) target.aliases.push(name);
+    } else if (action === "scope") {
+      // Empty list means every studio. Restricting is always opt-in.
+      const target = find(name);
+      if (!target) throw new Error(`${name} is not on the roster.`);
+      const studios = Array.isArray(body?.studios) ? body.studios.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [];
+      target.studios = [...new Set(studios)];
     } else if (action === "unalias") {
       for (const artist of roster.artists) {
         artist.aliases = artist.aliases.filter((x) => x.toLowerCase() !== name.toLowerCase());

@@ -18,7 +18,7 @@ export async function GET() {
       ...review,
       sentiment: sentimentFor(review.text, review.rating),
       topics: topicsFor(review.text),
-      artists: matchArtists(review.text, roster),
+      artists: matchArtists(review.text, roster, review.studio),
     })),
   });
 }

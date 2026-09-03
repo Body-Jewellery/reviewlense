@@ -296,8 +296,11 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [openEvidence, setOpenEvidence] = useState("");
   const [aliasFor, setAliasFor] = useState("");
   const [aliasDraft, setAliasDraft] = useState("");
+  const [scopeFor, setScopeFor] = useState("");
   const [roster, setRoster] = useState<{
-    roster: { artists: Array<{ name: string; aliases: string[] }>; blocked: string[] };
+    roster: { artists: Array<{ name: string; aliases: string[]; studios: string[] }>; blocked: string[] };
+    studioUsage: Array<{ name: string; scoped: string[]; studios: Array<{ studio: string; count: number }>; multiStudio: boolean }>;
+    knownStudios: string[];
     suggestions: Array<{ name: string; count: number; studios: string[]; reviews: SuggestionReview[] }>;
     aliasCandidates: Array<{ candidate: string; artist: string; similarity: number; count: number; reviews: SuggestionReview[] }>;
     duplicates: Array<{ a: string; b: string; similarity: number }>;
@@ -684,6 +687,22 @@ export default function Dashboard({ user }: { user: AppUser }) {
     }
   }
 
+  async function setScope(artist: string, studios: string[]) {
+    const response = await fetch("/api/admin/artists", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "scope", name: artist, studios }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) {
+      setRoster(data);
+      fetch("/api/data").then((r) => r.json()).then((d) => { if (d.reviews) setReviewList(d.reviews as Review[]); }).catch(() => {});
+      setToast(studios.length ? `${artist} limited to ${studios.join(", ")}.` : `${artist} now counts at every studio.`);
+    } else {
+      setToast(data.error || "Could not change the studios.");
+    }
+  }
+
   function addAlias(artist: string) {
     const alias = aliasDraft.trim();
     if (!alias) return;
@@ -852,12 +871,69 @@ export default function Dashboard({ user }: { user: AppUser }) {
                   <div>
                     <b>{artist.name}</b>
                     <small>{artist.aliases.length ? `also matches ${artist.aliases.join(", ")}` : "no other spellings"}</small>
+                    <button
+                      className="evidence-toggle"
+                      onClick={() => setScopeFor(scopeFor === artist.name ? "" : artist.name)}
+                      aria-expanded={scopeFor === artist.name}
+                    >
+                      {artist.studios.length ? `only ${artist.studios.join(", ")}` : "counts at every studio"}
+                      {(() => {
+                        const usage = roster.studioUsage.find((u) => u.name === artist.name);
+                        return usage?.multiStudio && !artist.studios.length ? " · seen at several" : "";
+                      })()}
+                      {scopeFor === artist.name ? " · close" : " · change"}
+                    </button>
                   </div>
                   <button onClick={() => { setAliasFor(aliasFor === artist.name ? "" : artist.name); setAliasDraft(""); }} aria-expanded={aliasFor === artist.name}>+ Spelling</button>
                   {artist.aliases.map((alias) => (
                     <button className="ghost" key={`unalias-${alias}`} onClick={() => rosterAction("unalias", alias)}>Split off {alias}</button>
                   ))}
                   <button className="ghost" onClick={() => { if (window.confirm(`Remove ${artist.name} from the roster? Their mentions will stop counting.`)) rosterAction("remove", artist.name); }}>Remove</button>
+                  {scopeFor === artist.name && (() => {
+                    const usage = roster.studioUsage.find((u) => u.name === artist.name);
+                    const seen = usage?.studios || [];
+                    const options = [...new Set([...roster.knownStudios, ...seen.map((x) => x.studio)])];
+                    return (
+                      <div className="scope-form">
+                        <p>
+                          Which studios should {artist.name} count at? Leave every box clear to count
+                          everywhere &mdash; that is the default, and the safe answer when one person
+                          works across branches.
+                        </p>
+                        {seen.length > 0 && (
+                          <p className="scope-evidence">
+                            Named in reviews at {seen.map((x) => `${x.studio} (${x.count})`).join(", ")}.
+                            {usage?.multiStudio ? " Several studios: either one artist covering them, or two people sharing a first name. Your call." : ""}
+                          </p>
+                        )}
+                        <div className="scope-options">
+                          {options.map((studio) => {
+                            const on = artist.studios.some((x) => x.toLowerCase() === studio.toLowerCase());
+                            const count = seen.find((x) => x.studio === studio)?.count || 0;
+                            return (
+                              <label key={`${artist.name}-${studio}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={on}
+                                  onChange={() => setScope(
+                                    artist.name,
+                                    on
+                                      ? artist.studios.filter((x) => x.toLowerCase() !== studio.toLowerCase())
+                                      : [...artist.studios, studio],
+                                  )}
+                                />
+                                {studio}
+                                <small>{count ? `${count} mention${count === 1 ? "" : "s"}` : "never named here"}</small>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        {artist.studios.length > 0 && (
+                          <button className="ghost" onClick={() => setScope(artist.name, [])}>Clear &mdash; count everywhere</button>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {aliasFor === artist.name && (
                     <div className="alias-form">
                       <label htmlFor={`alias-${artist.name}`}>Another spelling reviewers use for {artist.name}</label>

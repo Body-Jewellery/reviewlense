@@ -12,7 +12,7 @@ import { mapItems } from "../src/lib/apify";
 import { matchesCustomTopic, sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-classify";
 import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
 import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } from "../src/lib/time";
-import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, matchArtists } from "../src/lib/artists";
+import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, matchArtists, studioBreakdown } from "../src/lib/artists";
 
 const OXFORD = "ChIJk12yPTwbdkgRg8YQ9H7woZI";
 const LIVERPOOL = "ChIJL_vaIvAhe0gR5N51fKgXSYE";
@@ -372,6 +372,43 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(twice.length, 1);
   assert.equal(twice[0].name, "Paige");
   assert.equal(twice[0].count, 2);
+
+  // Studio scoping: how two people sharing a first name at different branches
+  // stay separate, without hardcoding any rule about who works where.
+  const scoped = {
+    artists: [
+      { name: "Izzy", aliases: [], studios: ["Liverpool"] },
+      { name: "Paige", aliases: [], studios: [] },
+    ],
+    blocked: [],
+    updatedAt: null,
+  };
+  assert.deepEqual(matchArtists("Izzy was lovely", scoped, "Liverpool"), ["Izzy"], "matches at a studio she is scoped to");
+  assert.deepEqual(matchArtists("Izzy was lovely", scoped, "Trafford"), [], "a different branch's Izzy is not her");
+  assert.deepEqual(matchArtists("Paige was lovely", scoped, "Trafford"), ["Paige"], "an unscoped artist counts everywhere");
+  assert.deepEqual(matchArtists("Paige was lovely", scoped, "Edinburgh"), ["Paige"]);
+  // Omitting the studio ignores scoping, which is what the breakdown needs in
+  // order to show where a name appears before anyone decides how to scope it.
+  assert.deepEqual(matchArtists("Izzy was lovely", scoped, undefined), ["Izzy"], "scoping is ignored with no studio");
+
+  // An empty studio list must mean "everywhere", never "nowhere" - that default
+  // is what stops scoping from splitting an artist who covers two branches.
+  const unscopedOnly = { artists: [{ name: "Boo", aliases: [], studios: [] }], blocked: [], updatedAt: null };
+  for (const studio of ["Trafford", "Liverpool", "Bluewater", "Oxford Street", "Edinburgh"]) {
+    assert.deepEqual(matchArtists("Boo was great", unscopedOnly, studio), ["Boo"], `unscoped artist counts at ${studio}`);
+  }
+
+  // The breakdown reports where a name appears and flags multi-studio names as a
+  // hint, without changing what matches.
+  const usage = studioBreakdown([
+    { text: "Izzy was lovely", studio: "Liverpool" },
+    { text: "Izzy did my helix", studio: "Trafford" },
+    { text: "Paige was lovely", studio: "Trafford" },
+  ], { artists: [{ name: "Izzy", aliases: [], studios: [] }, { name: "Paige", aliases: [], studios: [] }], blocked: [], updatedAt: null });
+  const izzy = usage.find((u) => u.name === "Izzy");
+  assert.equal(izzy?.multiStudio, true, "two studios is flagged as worth a look");
+  assert.deepEqual(izzy?.studios.map((x) => x.studio).sort(), ["Liverpool", "Trafford"]);
+  assert.equal(usage.find((u) => u.name === "Paige")?.multiStudio, false, "one studio is not flagged");
 
   // Similarity ranks, it does not decide identity: Holly and Molly are different
   // people and must only ever be offered as a suggestion.
