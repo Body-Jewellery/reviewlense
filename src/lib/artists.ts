@@ -106,6 +106,57 @@ export const AMBIGUOUS = new Set([
   "storm", "summer", "sunny", "will", "wren",
 ]);
 
+/**
+ * English function words: closed grammatical classes that are never given as a
+ * first name.
+ *
+ * This exists because the discovery grammar proposes a capitalised word followed
+ * by a verb, and an English sentence very often starts with exactly that. Every
+ * one of these was actually offered to the owner as a member of staff:
+ *
+ *   "Never had this issue before"                 -> Never
+ *   "Have had most my piercings done at Tish Lyon" -> Have
+ *   "Was made at ease at all times"                -> Was
+ *   "Which is everything!"                         -> Which
+ *   "Who was so friendly and professional"         -> Who
+ *   "Our piercer (sadly I don't know her name)"    -> Our
+ *
+ * It is a separate set from NEVER_AN_ARTIST on purpose. That list is about THIS
+ * business - the venue, the branches, piercing vocabulary - and grows by
+ * observation. This one is about the English language, is genuinely closed, and
+ * needs no maintenance. Adding words to the business list one at a time as they
+ * surfaced was whack-a-mole; naming the grammatical class ends it.
+ *
+ * Every word that is ALSO a real first name is deliberately absent - Grace,
+ * Hope, Joy, May, Will, Faith, Summer, Rose, Frank. Those belong to the
+ * per-artist capitalisation switch, which is a decision, not a prohibition.
+ *
+ * Measured over the 465 texted reviews: the grammar proposes 59 distinct
+ * candidates, this set suppresses exactly those 6, and no roster name, no known
+ * real artist and no other candidate collides with it.
+ */
+const FUNCTION_WORDS = new Set([
+  // pronouns and possessives
+  "our", "ours", "us", "them", "their", "theirs", "your", "yours", "its", "whom", "whose",
+  "who", "which", "whatever", "myself", "yourself", "herself", "himself", "themselves", "ourselves",
+  // auxiliaries and copulas
+  "was", "were", "am", "be", "been", "being", "have", "has", "had", "do", "does", "did",
+  "can", "could", "shall", "should", "would", "might", "must", "cannot",
+  // adverbs and negators
+  "never", "always", "also", "still", "quite", "rather", "perhaps", "maybe", "already",
+  "almost", "nearly", "just", "only", "even", "ever", "yet", "soon", "later", "often",
+  // determiners and quantifiers
+  "an", "some", "any", "every", "each", "most", "much", "many", "few", "several",
+  "another", "other", "others", "none", "neither", "either",
+  // conjunctions and prepositions
+  "and", "or", "nor", "but", "because", "since", "while", "when", "where", "why", "how",
+  "unless", "until", "though", "although", "however", "therefore", "whereas",
+  "during", "through", "throughout", "within", "without", "about", "into", "onto", "upon",
+  "over", "under", "above", "below", "between", "among", "against", "along", "across",
+  // discourse
+  "yes", "please", "sorry", "hello", "hi", "well", "okay", "ok",
+]);
+
 /** Never a member of staff, however the grammar reads. */
 const NEVER_AN_ARTIST = new Set([
   // the venue every branch sits inside, and the business itself
@@ -507,9 +558,11 @@ export function candidateNames(text: string): string[] {
     if (!raw) return;
     const lower = raw.toLowerCase();
     if (NEVER_AN_ARTIST.has(lower)) return;
+    // A pronoun or auxiliary is not a person, whatever the grammar saw.
+    if (FUNCTION_WORDS.has(lower)) return;
     // Compound forms have to be screened segment by segment, or "Thank-you"
     // slips past a list that already contains "thank".
-    if (lower.split(/[-]/).some((part) => NEVER_AN_ARTIST.has(part))) return;
+    if (lower.split(/[-]/).some((part) => NEVER_AN_ARTIST.has(part) || FUNCTION_WORDS.has(part))) return;
     // "John Lewis", "Oxford Street": a capitalised word followed by another is a
     // full name or a brand, not a staff first name.
     const after = text.slice(index + raw.length).match(/^\s+([A-Z][a-z]+)/);

@@ -1099,4 +1099,56 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(boo?.requireCapital, false, "with the current setting reported alongside");
 }
 
+// ---------------------------------------------------------------------------
+// Function words are not people. The grammar proposes a capitalised word
+// followed by a verb, and an English sentence very often starts with exactly
+// that - so all six of these were offered to the owner as staff, from these
+// real reviews, and had to be rejected by hand.
+// ---------------------------------------------------------------------------
+
+{
+  const cases: Array<[string, string]> = [
+    ["Never", "Never had this issue before, and I can guarantee it is because of the jewellery"],
+    ["Have", "Have had most my piercings done at Tish Lyon Bluewater and all the staff are lovely"],
+    ["Was", "Was made at ease at all times and every step discussed"],
+    ["Which", "What an epic service - Boo put Elsie at instant ease. Which is everything!"],
+    ["Who", "Rokas who was amazing! Who was so friendly and professional."],
+    ["Our", "This visit made our whole day! Our piercer was lovely"],
+  ];
+  for (const [word, sentence] of cases) {
+    assert.ok(!candidateNames(sentence).includes(word), `"${word}" must not be proposed as an artist`);
+  }
+  // The real name in that same sentence still has to come through.
+  assert.ok(candidateNames(cases[3][1]).includes("Boo"), "suppressing a function word must not suppress the sentence");
+
+  // A pronoun or auxiliary is never a name, in any position.
+  for (const word of ["Our", "Their", "Your", "Whose", "Been", "Would", "Should", "Because", "Without", "Neither"]) {
+    assert.ok(!candidateNames(`${word} was lovely`).includes(word), `${word} is a function word`);
+  }
+
+  // Words that ARE real first names must survive. They belong to the
+  // per-artist capitalisation switch, not to a prohibition.
+  for (const name of ["Grace", "Hope", "Joy", "May", "Faith", "Summer", "Rose", "Frank", "Iris"]) {
+    assert.ok(candidateNames(`${name} was lovely`).includes(name), `${name} is a real first name and must stay proposable`);
+  }
+
+  // "Will" and "Would" are the exception, and it is measured rather than
+  // assumed: all 18 capitalised occurrences of "Will" in the 465 real reviews
+  // are the auxiliary verb - "Will definitely" x6, "Will be" x4, "Will deffo",
+  // "Will recommend", "Will come", "Will go". Not one is a person. So discovery
+  // does not propose it.
+  assert.ok(!candidateNames("Will definitely be back").includes("Will"), "the auxiliary is not offered as staff");
+  assert.ok(!candidateNames("Will was lovely").includes("Will"), "and discovery cannot tell the two apart, so it stays quiet");
+
+  // And a compound must be screened segment by segment.
+  assert.ok(!candidateNames("Our-Team was lovely").includes("Our-Team"), "a compound with a function-word segment is rejected");
+
+  // Suppression only silences SUGGESTIONS. Hiring a Will must still be
+  // possible, or a real person becomes unreachable - which is the whole class
+  // of bug this audit started from.
+  const hired = { artists: [{ name: "Will", aliases: [], studios: [], requireCapital: true }], blocked: [], distinctPairs: [], updatedAt: null };
+  assert.deepEqual(matchArtists("Will pierced my helix", hired), ["Will"], "a manually added Will still matches");
+  assert.deepEqual(matchArtists("I will be back", hired), [], "and his guard keeps the verb out");
+}
+
 console.log("selfcheck OK");
