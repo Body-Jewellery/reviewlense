@@ -52,6 +52,15 @@ stored data with a weaker source.
 - **Sentiment trusts the star rating over the text** where a rating exists; the
   word lists only decide 3-star and unrated reviews. Negation is handled with a
   four-token window.
+- **Artist mentions are matched against a roster, not parsed out of grammar.**
+  `src/lib/artists.ts` holds the gazetteer; the roster (admin-managed, stored at
+  `DATA_DIR/artists.json`) decides who is an artist and the discovery heuristics
+  only ever *propose* names for confirmation. That split is deliberate: every
+  branch sits inside a John Lewis, so a broadened regex reports the venue and the
+  branch as top performers. Aliases canonicalise spellings, or one person splits
+  across several leaderboard rows. Similarity ranks candidates but never decides
+  identity - Holly and Molly score 0.75 at the same studio and are different
+  people.
 - **`ADMIN_PASSWORD` is authoritative** for every address in `ADMIN_EMAILS` and
   rotates them all at once. There is no per-admin password.
 - **No self-service password reset.** The domain's mail is Microsoft 365, which
@@ -63,7 +72,8 @@ stored data with a weaker source.
 
 `npx tsc --noEmit` · `npx eslint src scripts` · `npm run check` · `npm run build`.
 `npm run check` is a plain assert script, no framework. It pins the money and
-data-loss paths: source precedence, review merge, the budget gate matrix,
+data-loss paths: artist extraction (all four reported reviews verbatim, aliases,
+and negative cases for the venue and the business), source precedence, review merge, the budget gate matrix,
 UK/DST date boundaries, sentiment regressions taken from real reviews, and admin
 password rotation.
 
