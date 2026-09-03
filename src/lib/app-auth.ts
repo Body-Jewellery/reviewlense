@@ -122,14 +122,20 @@ export function writeUsers(users: StoredUser[]) {
 let reconciledFor: string | null = null;
 
 export function ensureAdmin() {
-  // Reconciling costs one synchronous scrypt per admin. Doing that on every
-  // login POST turns a burst of failed logins into a whole-app stall, so redo
-  // it only when the admin config actually changes.
+  const users = readUsers();
+  // Seeding is gated on the accounts actually existing, never on the memo.
+  // Memoising the whole function locked everyone out permanently if users.json
+  // went missing while the process was alive: the memo skipped reseeding, so
+  // authenticate() found no admin and only a redeploy could recover it.
+  const missing = ADMIN_EMAILS.some((email) => !users.some((user) => user.email.toLowerCase() === email));
+
+  // The password reconciliation below costs one synchronous scrypt per admin, so
+  // a burst of failed logins would stall the whole app. That part is memoised;
+  // reading a five-row JSON file is not worth memoising.
   const configKey = JSON.stringify([process.env.ADMIN_EMAILS, process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD]);
-  if (reconciledFor === configKey) return;
+  if (!missing && reconciledFor === configKey) return;
   reconciledFor = configKey;
 
-  const users = readUsers();
   const password = process.env.ADMIN_PASSWORD;
   let changed = false;
 

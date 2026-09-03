@@ -260,6 +260,14 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.throws(() => setPassword("nobody@tishlyon.com", "long-enough-pass"), /No account/);
 
   JSON.parse(fs.readFileSync(path.join(dir, "users.json"), "utf8"));
+
+  // Losing users.json while the process is alive must not lock everyone out.
+  // Memoising the whole of ensureAdmin() did exactly that: the memo skipped
+  // reseeding, so no admin existed and only a redeploy could recover.
+  fs.rmSync(path.join(dir, "users.json"));
+  ensureAdmin();
+  assert.equal(authenticate("hemant@wbj.team", "rotated-password")?.role, "admin", "a deleted user store is reseeded, not memoised away");
+
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
