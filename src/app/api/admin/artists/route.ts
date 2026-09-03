@@ -1,0 +1,95 @@
+import { NextResponse } from "next/server";
+import { appUser } from "@/lib/app-auth";
+import { readWorkspace } from "@/lib/store";
+import { aliasSuggestions, discoverArtists, duplicateSuggestions, readRoster, writeRoster } from "@/lib/artists";
+import type { Roster } from "@/lib/artists";
+
+/**
+ * The roster is what decides who counts as an artist, so it is admin-only: a
+ * member editing it would silently rewrite every KPI in the dashboard.
+ */
+async function requireAdmin() {
+  const user = await appUser();
+  return user?.role === "admin" ? null : NextResponse.json({ error: "Admin access required." }, { status: 403 });
+}
+
+function payload(roster: Roster) {
+  const reviews = readWorkspace().reviews.map((review) => ({ text: review.text, studio: review.studio }));
+  const suggestions = discoverArtists(reviews, roster);
+  return {
+    roster,
+    // Names the grammar proposes that nobody has confirmed or rejected yet.
+    suggestions,
+    // Of those, the ones that look like a variant of an existing artist - offered
+    // as a merge, because a new entry would split that person's leaderboard row.
+    aliasCandidates: aliasSuggestions(suggestions, roster),
+    // Existing entries similar enough to be one person. Confirmation only:
+    // Holly and Molly score alike and are different people.
+    duplicates: duplicateSuggestions(roster),
+  };
+}
+
+export async function GET() {
+  const denied = await requireAdmin();
+  if (denied) return denied;
+  return NextResponse.json(payload(readRoster()));
+}
+
+export async function POST(request: Request) {
+  const denied = await requireAdmin();
+  if (denied) return denied;
+
+  const body = await request.json().catch(() => null) as { action?: string; name?: string; alias?: string; into?: string } | null;
+  const action = body?.action;
+  const name = body?.name?.trim();
+  if (!action || !name) return NextResponse.json({ error: "An action and a name are required." }, { status: 400 });
+
+  const roster = readRoster();
+  const find = (value: string) => roster.artists.find((a) => a.name.toLowerCase() === value.toLowerCase());
+  const known = (value: string) =>
+    roster.artists.some((a) => a.name.toLowerCase() === value.toLowerCase() || a.aliases.some((x) => x.toLowerCase() === value.toLowerCase()));
+
+  try {
+    if (action === "add") {
+      if (name.length < 2) throw new Error("A name needs at least two characters.");
+      if (known(name)) throw new Error(`${name} is already on the roster.`);
+      roster.artists.push({ name, aliases: [] });
+      roster.blocked = roster.blocked.filter((b) => b.toLowerCase() !== name.toLowerCase());
+    } else if (action === "remove") {
+      roster.artists = roster.artists.filter((a) => a.name.toLowerCase() !== name.toLowerCase());
+    } else if (action === "block") {
+      // Rejecting a suggestion has to be remembered, or discovery proposes it again
+      // on every load.
+      roster.artists = roster.artists.filter((a) => a.name.toLowerCase() !== name.toLowerCase());
+      if (!roster.blocked.some((b) => b.toLowerCase() === name.toLowerCase())) roster.blocked.push(name);
+    } else if (action === "unblock") {
+      roster.blocked = roster.blocked.filter((b) => b.toLowerCase() !== name.toLowerCase());
+    } else if (action === "alias") {
+      // Attach `name` to `into` as the same person, folding any entry `name` had.
+      const into = body?.into?.trim();
+      if (!into) throw new Error("Choose which artist this name belongs to.");
+      const target = find(into);
+      if (!target) throw new Error(`${into} is not on the roster.`);
+      if (target.name.toLowerCase() === name.toLowerCase()) throw new Error("An artist cannot be their own alias.");
+      const existing = find(name);
+      if (existing) {
+        for (const alias of existing.aliases) {
+          if (!target.aliases.some((x) => x.toLowerCase() === alias.toLowerCase())) target.aliases.push(alias);
+        }
+        roster.artists = roster.artists.filter((a) => a.name.toLowerCase() !== name.toLowerCase());
+      }
+      if (!target.aliases.some((x) => x.toLowerCase() === name.toLowerCase())) target.aliases.push(name);
+    } else if (action === "unalias") {
+      for (const artist of roster.artists) {
+        artist.aliases = artist.aliases.filter((x) => x.toLowerCase() !== name.toLowerCase());
+      }
+    } else {
+      return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
+    }
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not update the roster." }, { status: 400 });
+  }
+
+  writeRoster(roster);
+  return NextResponse.json(payload(readRoster()));
+}

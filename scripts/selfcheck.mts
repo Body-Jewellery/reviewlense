@@ -12,6 +12,7 @@ import { mapItems } from "../src/lib/apify";
 import { matchesCustomTopic, sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-classify";
 import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
 import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } from "../src/lib/time";
+import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, matchArtists } from "../src/lib/artists";
 
 const OXFORD = "ChIJk12yPTwbdkgRg8YQ9H7woZI";
 const LIVERPOOL = "ChIJL_vaIvAhe0gR5N51fKgXSYE";
@@ -302,6 +303,73 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
 
   assert.equal(zoneOffsetMs(Date.parse("2026-06-15T12:00:00Z")) / HOUR, 1, "BST is UTC+1");
   assert.equal(zoneOffsetMs(Date.parse("2026-01-15T12:00:00Z")) / HOUR, 0, "GMT is UTC+0");
+}
+
+// --- artist mentions ----------------------------------------------------------
+// The core feature. Every positive case below is a real production review that
+// the previous regex extractor missed; every negative case is something a
+// broadened regex would wrongly have called an artist.
+{
+  const R = DEFAULT_ROSTER;
+  const one = (text: string) => matchArtists(text, R);
+
+  // The four reviews the owner reported, verbatim.
+  assert.deepEqual(one("Hannah guided me through the process very efficiently and I'm very happy with the result!"), ["Hannah"]);
+  assert.deepEqual(one("I went store today to buy a new earring, Inka was so helpful and knowledgeable."), ["Inka"]);
+  assert.deepEqual(one("Went in for my conch pierced with my sister, amazing service , Izzy was so nice and the piercing was so quick and simply! 100% recommend"), ["Izzy"]);
+  assert.deepEqual(one("We had a fabulous experience here today. Izzy really looked after my daughter who had her first ears pierced today"), ["Izzy"]);
+  assert.deepEqual(one("Izzy had great customer service"), ["Izzy"]);
+
+  // Lower case, possessive, and mid-sentence all have to work.
+  assert.deepEqual(one("izzy was lovely"), ["Izzy"], "reviewers write names in lower case");
+  assert.deepEqual(one("Izzy's aftercare advice was spot on"), ["Izzy"], "possessive still matches");
+  assert.deepEqual(one("Highly recommend Izzy!!"), ["Izzy"], "trailing punctuation is a word boundary");
+
+  // Aliases collapse to one canonical name, or the leaderboard splits a person.
+  assert.deepEqual(one("Steph was brilliant"), ["Stephanie"]);
+  assert.deepEqual(one("Rihanna was so gentle"), ["Rianna"]);
+  assert.deepEqual(one("Brook did my helix"), ["Brooke"]);
+  assert.deepEqual(one("Mollie was great"), ["Molly"]);
+
+  // Negative cases. These are why the roster decides and heuristics only suggest.
+  assert.deepEqual(one("Lovely little spot inside John Lewis on Oxford Street"), [], "the venue and the branch are not artists");
+  assert.deepEqual(one("Tish Lyon was recommended to me by a friend"), [], "the business is not an artist");
+  assert.deepEqual(one("Had my helix and conch done, titanium jewellery"), [], "piercing vocabulary is not a name");
+  assert.deepEqual(one(""), [], "a rating-only review names nobody");
+
+  // A name that merely contains a roster name must not match.
+  assert.deepEqual(one("The studio was spotless and reassuring throughout"), [], "no substring matching");
+
+  // Ambiguous names need a capital; unambiguous ones do not.
+  assert.deepEqual(one("Jade was fantastic"), ["Jade"]);
+  assert.deepEqual(one("the jade coloured stud was pretty"), [], "lower-case ordinary word is not the artist Jade");
+
+  // Multi-artist reviews keep both.
+  assert.deepEqual(one("Gemma pierced me and Shannon sorted the jewellery").sort(), ["Gemma", "Shannon"]);
+
+  // Discovery proposes, it never decides.
+  const proposed = candidateNames("Paige was so patient with my daughter");
+  assert.equal(proposed.includes("Paige"), true, "an unrostered name is still proposed");
+  assert.deepEqual(matchArtists("Paige was so patient with my daughter", R), [], "but it does not count until added");
+  assert.equal(candidateNames("me was here").includes("me"), false, "a lower-case word is not a candidate");
+  assert.equal(candidateNames("John Lewis was busy").includes("John"), false, "a capitalised pair is a brand, not a first name");
+
+  // Two independent reviews before a suggestion surfaces.
+  const once = discoverArtists([{ text: "Paige was lovely", studio: "Trafford" }], R);
+  assert.deepEqual(once, [], "one mention is not enough to suggest");
+  const twice = discoverArtists([
+    { text: "Paige was lovely", studio: "Trafford" },
+    { text: "Paige did my lobes", studio: "Oxford Street" },
+  ], R);
+  assert.equal(twice.length, 1);
+  assert.equal(twice[0].name, "Paige");
+  assert.equal(twice[0].count, 2);
+
+  // Similarity ranks, it does not decide identity: Holly and Molly are different
+  // people and must only ever be offered as a suggestion.
+  const pairs = duplicateSuggestions(R);
+  assert.equal(pairs.some((p) => [p.a, p.b].sort().join("/") === "Holly/Molly"), true, "surfaced for confirmation");
+  assert.deepEqual(one("Holly was great"), ["Holly"], "and never auto-merged");
 }
 
 console.log("selfcheck OK");

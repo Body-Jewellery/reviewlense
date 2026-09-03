@@ -1,0 +1,339 @@
+import fs from "node:fs";
+import path from "node:path";
+import { writeJson } from "./store";
+
+/**
+ * Artist-mention extraction.
+ *
+ * The previous approach was a hand-rolled grammar over free text: a name had to
+ * follow a preposition, or be the first word of the review followed by "was" and
+ * one of five adjectives. Measured against the live corpus it found 106 of 465
+ * texted reviews and missed 66% of reviews naming a known artist.
+ *
+ * This is a gazetteer (roster) matcher instead, which the NER literature is
+ * consistent about: dictionary matching against a known closed set gives high
+ * precision, and heuristics are used for recall - to *propose* names a human then
+ * confirms - rather than to decide. That split matters here because every branch
+ * sits inside a John Lewis: a broadened "capitalised word near a positive
+ * adjective" rule reports the venue, the brand and the branch as top performers.
+ *
+ * So: the roster decides who is an artist, and discovery only ever suggests.
+ */
+
+export type RosterArtist = {
+  /** The canonical spelling shown in the UI. */
+  name: string;
+  /** Misspellings and nicknames that mean the same person. */
+  aliases: string[];
+};
+
+export type Roster = {
+  artists: RosterArtist[];
+  /** Terms explicitly rejected - venue, brand, anything a suggestion got wrong. */
+  blocked: string[];
+  updatedAt: string | null;
+};
+
+/**
+ * First names that are also ordinary English words. A roster entry in this set
+ * only matches when the text capitalises it, so "the prices rose" is not Rose and
+ * "a babbling brook" is not Brook. Names outside it match case-insensitively,
+ * because customers write "izzy was lovely" in lower case constantly.
+ */
+const AMBIGUOUS = new Set([
+  "amber", "angel", "art", "bill", "boo", "brook", "chase", "dawn", "drew", "faith",
+  "frank", "grace", "holly", "hope", "iris", "ivy", "jade", "joy", "lane", "mark",
+  "may", "olive", "pearl", "reed", "rich", "rose", "ruby", "sage", "sky", "star",
+  "storm", "summer", "sunny", "will", "wren",
+]);
+
+/** Never a member of staff, however the grammar reads. */
+const NEVER_AN_ARTIST = new Set([
+  // the venue every branch sits inside, and the business itself
+  "john", "lewis", "tish", "lyon", "reviewlens",
+  // branches and their locations
+  "oxford", "street", "liverpool", "bluewater", "trafford", "edinburgh", "manchester",
+  "london", "dartford", "greenhithe", "stretford", "parkway", "quarter", "centre",
+  "james", "leith", "peel", "avenue",
+  // piercing and jewellery vocabulary that gets capitalised mid-sentence
+  "helix", "conch", "tragus", "daith", "lobe", "septum", "rook", "flat", "titanium",
+  "gold", "silver", "nostril", "navel", "industrial", "snug", "forward",
+  // calendar
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  "january", "february", "march", "april", "june", "july", "august", "september",
+  "october", "november", "december", "christmas", "easter",
+  // frequent sentence-initial words and pronouns that look like names
+  "the", "she", "he", "they", "we", "i", "it", "my", "her", "his", "their", "this",
+  "that", "there", "then", "very", "really", "highly", "would", "will", "thank",
+  "thanks", "amazing", "great", "lovely", "excellent", "fantastic", "brilliant",
+  "definitely", "absolutely", "google", "instagram", "facebook", "tiktok",
+  "mum", "mom", "nan", "nana", "dad", "daughter", "son", "sister", "brother",
+  "friend", "girls", "ladies", "staff", "team", "everyone", "service", "place",
+  "shop", "store", "studio", "appointment", "piercing", "piercer", "jewellery",
+  // words the discovery grammar proposed on the real corpus and got wrong
+  "rock", "everything", "aftercare", "all", "anyone", "again", "overall", "both",
+  "after", "before", "such", "even", "once", "made", "having", "got", "came",
+  "went", "start", "enough", "choosing", "nothing", "someone", "somebody",
+]);
+
+const file = () => path.join(process.env.DATA_DIR || ".data", "artists.json");
+
+/**
+ * Seeded from the 496-review production corpus so the feature works on deploy
+ * rather than showing nothing until someone curates a list. Edit in Settings;
+ * once artists.json exists on the volume this default is never consulted again.
+ *
+ * Aliases were only pre-merged where the pairing is unambiguous - a standard
+ * spelling variant or diminutive of the same name, appearing at the same studio.
+ * Genuinely uncertain pairs (Gemma/Jemma, Holly/Molly - the latter are different
+ * people despite scoring 0.80 similarity) are left separate and surfaced as merge
+ * suggestions instead, because similarity cannot establish identity.
+ */
+export const DEFAULT_ROSTER: Roster = {
+  artists: [
+    { name: "Gemma", aliases: [] },
+    { name: "Jemma", aliases: [] },
+    { name: "Izzy", aliases: ["Izzie", "Izzi", "Issy"] },
+    { name: "Stephanie", aliases: ["Steph"] },
+    { name: "Shannon", aliases: [] },
+    { name: "Rianna", aliases: ["Rihanna", "Riana"] },
+    { name: "Brooke", aliases: ["Brook"] },
+    { name: "Molly", aliases: ["Mollie"] },
+    { name: "Boo", aliases: [] },
+    { name: "Mia", aliases: [] },
+    { name: "Fiona", aliases: [] },
+    { name: "Hannah", aliases: ["Hanna"] },
+    { name: "Courtney", aliases: [] },
+    { name: "Beatrice", aliases: [] },
+    { name: "Federica", aliases: [] },
+    { name: "Rokas", aliases: [] },
+    { name: "Tyler", aliases: [] },
+    { name: "Yumi", aliases: [] },
+    { name: "Jade", aliases: [] },
+    { name: "Holly", aliases: [] },
+    { name: "Inka", aliases: [] },
+  ],
+  blocked: [],
+  updatedAt: null,
+};
+
+export function readRoster(): Roster {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file(), "utf8")) as Roster;
+    if (!parsed || !Array.isArray(parsed.artists)) return DEFAULT_ROSTER;
+    return {
+      artists: parsed.artists
+        .filter((a) => a && typeof a.name === "string" && a.name.trim())
+        .map((a) => ({ name: a.name.trim(), aliases: Array.isArray(a.aliases) ? a.aliases.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [] })),
+      blocked: Array.isArray(parsed.blocked) ? parsed.blocked.filter((b) => typeof b === "string") : [],
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
+    };
+  } catch {
+    return DEFAULT_ROSTER;
+  }
+}
+
+export function writeRoster(roster: Roster) {
+  writeJson(file(), { ...roster, updatedAt: new Date().toISOString() });
+}
+
+const escapeRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Every term that resolves to a canonical name, longest first so a longer alias
+ * cannot be shadowed by a shorter one it contains.
+ */
+function lookupTerms(roster: Roster) {
+  const terms: Array<{ term: string; canonical: string }> = [];
+  for (const artist of roster.artists) {
+    terms.push({ term: artist.name, canonical: artist.name });
+    for (const alias of artist.aliases) terms.push({ term: alias, canonical: artist.name });
+  }
+  return terms.sort((a, b) => b.term.length - a.term.length);
+}
+
+/**
+ * Canonical artist names named in this review, in roster order.
+ *
+ * Word-boundary anchored, so "studio" cannot match "Stu" and "reassuring" cannot
+ * match a name inside it - the substring bug that once tagged 13 of 22 reviews
+ * with the wrong topic. Possessives ("Izzy's") match because the apostrophe is a
+ * boundary.
+ */
+export function matchArtists(text: string, roster: Roster = readRoster()): string[] {
+  if (!text) return [];
+  const blocked = new Set(roster.blocked.map((b) => b.toLowerCase()));
+  const found = new Set<string>();
+
+  for (const { term, canonical } of lookupTerms(roster)) {
+    if (blocked.has(term.toLowerCase())) continue;
+    // An ambiguous name must appear capitalised to count; anything else may be
+    // written in lower case, which reviewers do constantly.
+    const ambiguous = AMBIGUOUS.has(term.toLowerCase());
+    const pattern = new RegExp(`\\b${escapeRe(term)}\\b`, ambiguous ? "" : "i");
+    if (pattern.test(text)) found.add(canonical);
+  }
+  return [...found];
+}
+
+// --- discovery: propose names that are not on the roster yet -----------------
+
+const PRE_TRIGGERS = [
+  "with", "by", "from", "thanks to", "thank you to", "thankyou to",
+  "shout out to", "shoutout to", "shout-out to", "ask for", "asked for",
+  "served by", "pierced by", "seen by", "helped by", "recommend", "recommended",
+];
+
+/** Verbs a person is the subject of. Deliberately broad - this only suggests. */
+const PERSON_VERBS = [
+  "was", "is", "were", "did", "does", "has", "had", "made", "makes", "guided",
+  "helped", "looked", "explained", "talked", "pierced", "took", "kept", "put",
+  "gave", "showed", "sorted", "recommended", "advised", "listened", "reassured",
+  "answered", "checked", "changed", "fitted", "cleaned", "walked", "went", "came",
+  "sat", "stayed", "managed", "handled", "dealt", "spoke", "knew", "suggested",
+  "offered", "noticed", "understood", "greeted", "welcomed", "calmed", "eased",
+];
+
+const NAME = "[A-Z][a-z]{1,14}";
+
+/**
+ * Makes each word's first letter case-insensitive without an /i flag. The flag
+ * would apply to the whole pattern and defeat NAME's [A-Z] requirement, which
+ * made discovery propose "me", "start", "and" and "to" as staff.
+ */
+const looseCase = (phrase: string) =>
+  phrase
+    .split(" ")
+    .map((word) => (/^[a-z]/.test(word) ? `[${word[0].toUpperCase()}${word[0]}]${escapeRe(word.slice(1))}` : escapeRe(word)))
+    .join("\\s+");
+
+/**
+ * Candidate names in one review, with no roster filtering applied. Exported for
+ * the self-check so the grammar can be pinned independently of the roster.
+ */
+export function candidateNames(text: string): string[] {
+  if (!text) return [];
+  const out = new Set<string>();
+  const add = (raw: string | undefined, index: number) => {
+    if (!raw) return;
+    const lower = raw.toLowerCase();
+    if (NEVER_AN_ARTIST.has(lower)) return;
+    // "John Lewis", "Oxford Street": a capitalised word followed by another is a
+    // full name or a brand, not a staff first name.
+    const after = text.slice(index + raw.length).match(/^\s+([A-Z][a-z]+)/);
+    if (after && !PERSON_VERBS.includes(after[1].toLowerCase())) return;
+    // "at John", "in Liverpool": place context, not a person.
+    const before = text.slice(0, index).match(/\b(at|in|inside|near|to the|from the)\s+$/i);
+    if (before) return;
+    out.add(raw);
+  };
+
+  const pre = new RegExp(`\\b(?:${PRE_TRIGGERS.map(looseCase).join("|")})\\s+(${NAME})`, "g");
+  for (const m of text.matchAll(pre)) add(m[1], m.index! + m[0].length - m[1].length);
+
+  const verb = new RegExp(`\\b(${NAME})\\s+(?:${PERSON_VERBS.join("|")})\\b`, "g");
+  for (const m of text.matchAll(verb)) add(m[1], m.index!);
+
+  const possessive = new RegExp(`\\b(${NAME})'s\\b`, "g");
+  for (const m of text.matchAll(possessive)) add(m[1], m.index!);
+
+  const role = new RegExp(`\\b(${NAME})\\s+(?:[Tt]he\\s+)?(?:[Pp]iercer|[Aa]rtist|[Tt]echnician)\\b`, "g");
+  for (const m of text.matchAll(role)) add(m[1], m.index!);
+
+  return [...out];
+}
+
+export type Suggestion = { name: string; count: number; studios: string[]; example: string };
+
+/**
+ * Names the grammar proposes that are not already on the roster or blocked.
+ * Requires two independent reviews before suggesting, which drops one-off
+ * mis-parses without needing a smarter grammar.
+ */
+export function discoverArtists(
+  reviews: Array<{ text: string; studio: string }>,
+  roster: Roster = readRoster(),
+  minCount = 2,
+): Suggestion[] {
+  const known = new Set<string>();
+  for (const artist of roster.artists) {
+    known.add(artist.name.toLowerCase());
+    for (const alias of artist.aliases) known.add(alias.toLowerCase());
+  }
+  for (const blocked of roster.blocked) known.add(blocked.toLowerCase());
+
+  const tally = new Map<string, { count: number; studios: Set<string>; example: string }>();
+  for (const review of reviews) {
+    for (const name of candidateNames(review.text || "")) {
+      if (known.has(name.toLowerCase())) continue;
+      const entry = tally.get(name) || { count: 0, studios: new Set<string>(), example: "" };
+      entry.count += 1;
+      entry.studios.add(review.studio);
+      if (!entry.example) entry.example = (review.text || "").slice(0, 160);
+      tally.set(name, entry);
+    }
+  }
+
+  return [...tally.entries()]
+    .filter(([, e]) => e.count >= minCount)
+    .map(([name, e]) => ({ name, count: e.count, studios: [...e.studios], example: e.example }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/**
+ * Suggested names that look like a variant of someone already on the roster -
+ * "Rhianna" for Rianna, "Federila" for Federica. Offered as an alias merge rather
+ * than a new artist, which is what stops one person fragmenting the leaderboard.
+ */
+export function aliasSuggestions(suggestions: Suggestion[], roster: Roster = readRoster()) {
+  const out: Array<{ candidate: string; artist: string; similarity: number; count: number }> = [];
+  for (const suggestion of suggestions) {
+    let best: { artist: string; similarity: number } | null = null;
+    for (const artist of roster.artists) {
+      for (const term of [artist.name, ...artist.aliases]) {
+        const similarity = ratio(suggestion.name.toLowerCase(), term.toLowerCase());
+        if (!best || similarity > best.similarity) best = { artist: artist.name, similarity };
+      }
+    }
+    if (best && best.similarity >= 0.6) {
+      out.push({ candidate: suggestion.name, artist: best.artist, similarity: Math.round(best.similarity * 100) / 100, count: suggestion.count });
+    }
+  }
+  return out.sort((a, b) => b.similarity - a.similarity);
+}
+
+/**
+ * Roster entries similar enough to be the same person. Suggestion only: Holly and
+ * Molly score 0.80 at the same studio and are different people, so identity is
+ * never inferred from similarity alone.
+ */
+export function duplicateSuggestions(roster: Roster = readRoster()) {
+  const names = roster.artists.map((a) => a.name);
+  const pairs: Array<{ a: string; b: string; similarity: number }> = [];
+  for (let i = 0; i < names.length; i++) {
+    for (let j = i + 1; j < names.length; j++) {
+      const similarity = ratio(names[i].toLowerCase(), names[j].toLowerCase());
+      if (similarity >= 0.7) pairs.push({ a: names[i], b: names[j], similarity: Math.round(similarity * 100) / 100 });
+    }
+  }
+  return pairs.sort((x, y) => y.similarity - x.similarity);
+}
+
+/** Dice coefficient over character bigrams - enough to rank near-spellings. */
+function ratio(a: string, b: string) {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const grams = (s: string) => {
+    const out = new Map<string, number>();
+    for (let i = 0; i < s.length - 1; i++) {
+      const g = s.slice(i, i + 2);
+      out.set(g, (out.get(g) || 0) + 1);
+    }
+    return out;
+  };
+  const ga = grams(a);
+  const gb = grams(b);
+  let shared = 0;
+  for (const [g, n] of ga) shared += Math.min(n, gb.get(g) || 0);
+  return (2 * shared) / (a.length - 1 + b.length - 1);
+}

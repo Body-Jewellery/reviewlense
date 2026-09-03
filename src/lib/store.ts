@@ -15,6 +15,8 @@ export type StoredReview = {
   googleMapsUrl?: string;
   /** Direct link to this specific review on Google Maps, when the source provides one. */
   reviewUrl?: string;
+  /** Canonical artist names matched against the roster. Derived on read. */
+  artists?: string[];
 };
 
 export type StoredLocation = { name: string; count: number; tone: string; business?: string; url?: string; averageRating?: number };

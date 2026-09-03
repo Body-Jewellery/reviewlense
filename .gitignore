@@ -48,3 +48,7 @@ next-env.d.ts
 *.docx
 ~$*
 ReviewLens-prompts.txt
+
+# playwright verification artefacts
+/.playwright-mcp/
+/artists-*.png
