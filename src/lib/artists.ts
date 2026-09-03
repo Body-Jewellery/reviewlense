@@ -10,12 +10,19 @@ import { writeJson } from "./store";
  * one of five adjectives. Measured against the live corpus it found 106 of 465
  * texted reviews and missed 66% of reviews naming a known artist.
  *
- * This is a gazetteer (roster) matcher instead, which the NER literature is
- * consistent about: dictionary matching against a known closed set gives high
- * precision, and heuristics are used for recall - to *propose* names a human then
- * confirms - rather than to decide. That split matters here because every branch
- * sits inside a John Lewis: a broadened "capitalised word near a positive
- * adjective" rule reports the venue, the brand and the branch as top performers.
+ * This is a gazetteer (roster) matcher instead: the roster decides who is an
+ * artist, and heuristics only ever *propose* names a human then confirms. The
+ * split is justified by this corpus, not by a general claim about gazetteers -
+ * every branch sits inside a John Lewis, so a broadened "capitalised word near a
+ * positive adjective" rule reports the venue, the brand and the branch as top
+ * performers.
+ *
+ * Two findings from Song, Lawrie, Finin & Mayfield, "Gazetteer Generation for
+ * Neural Named Entity Recognition" (FLAIRS-33, 2020) shaped the details: they
+ * accept one-word gazetteer matches only "for the PER type, due to the frequency
+ * of one-word person names" - which is exactly a staff first-name list - and they
+ * drop partial matching where "it produces too many false matches", which is why
+ * every match here is word-boundary anchored rather than a substring test.
  *
  * So: the roster decides who is an artist, and discovery only ever suggests.
  */
