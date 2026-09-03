@@ -294,6 +294,8 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [showArtists, setShowArtists] = useState(false);
   const [newArtist, setNewArtist] = useState("");
   const [openEvidence, setOpenEvidence] = useState("");
+  const [aliasFor, setAliasFor] = useState("");
+  const [aliasDraft, setAliasDraft] = useState("");
   const [roster, setRoster] = useState<{
     roster: { artists: Array<{ name: string; aliases: string[] }>; blocked: string[] };
     suggestions: Array<{ name: string; count: number; studios: string[]; reviews: SuggestionReview[] }>;
@@ -682,6 +684,21 @@ export default function Dashboard({ user }: { user: AppUser }) {
     }
   }
 
+  function addAlias(artist: string) {
+    const alias = aliasDraft.trim();
+    if (!alias) return;
+    // Typing an existing artist's name here means "these are one person", which
+    // the alias action handles by folding the entry in. Worth confirming, since
+    // it silently combines two leaderboard rows.
+    const clash = roster?.roster.artists.find((a) => a.name.toLowerCase() === alias.toLowerCase());
+    if (clash && clash.name.toLowerCase() !== artist.toLowerCase()) {
+      if (!window.confirm(`${clash.name} is already on the roster. Treat them as the same person as ${artist} and combine their mentions?`)) return;
+    }
+    rosterAction("alias", alias, artist);
+    setAliasFor("");
+    setAliasDraft("");
+  }
+
   async function resetPassword(email: string) {
     const password = window.prompt(`New password for ${email} (min 10 characters):`);
     if (!password) return;
@@ -831,15 +848,33 @@ export default function Dashboard({ user }: { user: AppUser }) {
             <h3 className="artists-heading">On the roster ({roster.roster.artists.length})</h3>
             <div className="artists-list">
               {roster.roster.artists.map((artist) => (
-                <div className="artists-row" key={`artist-${artist.name}`}>
+                <div className={`artists-row${aliasFor === artist.name ? " expanded" : ""}`} key={`artist-${artist.name}`}>
                   <div>
                     <b>{artist.name}</b>
                     <small>{artist.aliases.length ? `also matches ${artist.aliases.join(", ")}` : "no other spellings"}</small>
                   </div>
+                  <button onClick={() => { setAliasFor(aliasFor === artist.name ? "" : artist.name); setAliasDraft(""); }} aria-expanded={aliasFor === artist.name}>+ Spelling</button>
                   {artist.aliases.map((alias) => (
                     <button className="ghost" key={`unalias-${alias}`} onClick={() => rosterAction("unalias", alias)}>Split off {alias}</button>
                   ))}
                   <button className="ghost" onClick={() => { if (window.confirm(`Remove ${artist.name} from the roster? Their mentions will stop counting.`)) rosterAction("remove", artist.name); }}>Remove</button>
+                  {aliasFor === artist.name && (
+                    <div className="alias-form">
+                      <label htmlFor={`alias-${artist.name}`}>Another spelling reviewers use for {artist.name}</label>
+                      <div>
+                        <input
+                          id={`alias-${artist.name}`}
+                          value={aliasDraft}
+                          onChange={(event) => setAliasDraft(event.target.value)}
+                          onKeyDown={(event) => { if (event.key === "Enter") addAlias(artist.name); if (event.key === "Escape") setAliasFor(""); }}
+                          maxLength={30}
+                          placeholder={`e.g. ${artist.name.slice(0, 4)}`}
+                          autoFocus
+                        />
+                        <button onClick={() => addAlias(artist.name)}>Save</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
