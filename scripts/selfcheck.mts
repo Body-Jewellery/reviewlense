@@ -337,7 +337,8 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.deepEqual(one("Steph was brilliant"), ["Stephanie"]);
   assert.deepEqual(one("Rihanna was so gentle"), ["Rianna"]);
   assert.deepEqual(one("Brook did my helix"), ["Brooke"]);
-  assert.deepEqual(one("Mollie was great"), ["Molly"]);
+  assert.deepEqual(one("Mollie was great"), one("Molly was great"), "both spellings resolve to the same single artist");
+  assert.equal(one("Mollie was great").length, 1);
 
   // Negative cases. These are why the roster decides and heuristics only suggest.
   assert.deepEqual(one("Lovely little spot inside John Lewis on Oxford Street"), [], "the venue and the branch are not artists");
@@ -356,22 +357,55 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.deepEqual(one("Gemma pierced me and Shannon sorted the jewellery").sort(), ["Gemma", "Shannon"]);
 
   // Discovery proposes, it never decides.
-  const proposed = candidateNames("Paige was so patient with my daughter");
-  assert.equal(proposed.includes("Paige"), true, "an unrostered name is still proposed");
-  assert.deepEqual(matchArtists("Paige was so patient with my daughter", R), [], "but it does not count until added");
+  const UNROSTERED = "Marguerite";
+  assert.equal(DEFAULT_ROSTER.artists.some((a) => a.name === UNROSTERED), false, "the example name must genuinely be off the roster");
+  assert.equal(candidateNames(`${UNROSTERED} was so patient with my daughter`).includes(UNROSTERED), true, "an unrostered name is still proposed");
+  assert.deepEqual(matchArtists(`${UNROSTERED} was so patient with my daughter`, R), [], "but it does not count until added");
   assert.equal(candidateNames("me was here").includes("me"), false, "a lower-case word is not a candidate");
   assert.equal(candidateNames("John Lewis was busy").includes("John"), false, "a capitalised pair is a brand, not a first name");
 
   // Two independent reviews before a suggestion surfaces.
-  const once = discoverArtists([{ text: "Paige was lovely", studio: "Trafford" }], R);
-  assert.deepEqual(once, [], "one mention is not enough to suggest");
+  const once = discoverArtists([{ text: `${UNROSTERED} was lovely`, studio: "Trafford" }], R);
+  assert.deepEqual(once, [], "one mention is not enough to suggest at the default threshold");
   const twice = discoverArtists([
-    { text: "Paige was lovely", studio: "Trafford" },
-    { text: "Paige did my lobes", studio: "Oxford Street" },
+    { text: `${UNROSTERED} was lovely`, studio: "Trafford" },
+    { text: `${UNROSTERED} did my lobes`, studio: "Oxford Street" },
   ], R);
   assert.equal(twice.length, 1);
-  assert.equal(twice[0].name, "Paige");
+  assert.equal(twice[0].name, UNROSTERED);
   assert.equal(twice[0].count, 2);
+
+  // A real artist can sit below the threshold - Inka has exactly one mention in
+  // the live corpus - so minCount=1 has to make single mentions reachable. That
+  // is what stops a genuine name being invisible the way Paige was.
+  const rare = discoverArtists([{ text: `${UNROSTERED} was lovely`, studio: "Trafford" }], R, 1);
+  assert.equal(rare.length, 1, "minCount 1 surfaces a single mention");
+  assert.equal(rare[0].count, 1);
+
+  // The seed roster itself. The first version was generated from the OLD broken
+  // extractor's output, which silently lost real artists (Paige, named in six
+  // reviews, scored 1 and fell below the cut) and carried four aliases that
+  // appear in no review. These guard that class of contamination.
+  const seedTerms = DEFAULT_ROSTER.artists.flatMap((a) => [a.name, ...a.aliases]);
+
+  // No term may be something the discovery grammar itself would reject - that
+  // combination means the seed and the grammar disagree about what a name is.
+  for (const term of seedTerms) {
+    assert.equal(candidateNames(`${term} was lovely`).includes(term), true, `${term} must be a name the grammar accepts`);
+  }
+
+  // A term appearing twice would make matching order-dependent: the same review
+  // would credit whichever artist happened to be reached first.
+  assert.equal(new Set(seedTerms.map((t) => t.toLowerCase())).size, seedTerms.length, "no seed term may be duplicated across artists");
+
+  // Every seed artist starts unscoped, so seeding cannot silently restrict
+  // anyone to a branch nobody chose.
+  assert.equal(DEFAULT_ROSTER.artists.every((a) => a.studios.length === 0), true, "seeded artists must start unscoped");
+
+  // The names the owner reported as missing are on it.
+  for (const who of ["Paige", "Inka", "Hannah", "Izzy"]) {
+    assert.equal(DEFAULT_ROSTER.artists.some((a) => a.name === who), true, `${who} must be on the seed roster`);
+  }
 
   // Studio scoping: how two people sharing a first name at different branches
   // stay separate, without hardcoding any rule about who works where.
@@ -413,8 +447,15 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   // Similarity ranks, it does not decide identity: Holly and Molly are different
   // people and must only ever be offered as a suggestion.
   const pairs = duplicateSuggestions(R);
-  assert.equal(pairs.some((p) => [p.a, p.b].sort().join("/") === "Holly/Molly"), true, "surfaced for confirmation");
-  assert.deepEqual(one("Holly was great"), ["Holly"], "and never auto-merged");
+  assert.equal(pairs.some((p) => [p.a, p.b].sort().join("/") === "Gemma/Jemma"), true, "a similar pair is surfaced for confirmation");
+  assert.deepEqual(one("Gemma was great"), ["Gemma"], "and never auto-merged");
+  assert.deepEqual(one("Jemma was great"), ["Jemma"], "both stay separate until someone says otherwise");
+  // Every suggested pair must still be two distinct roster entries; a suggestion
+  // that had already been applied would mean similarity decided identity.
+  for (const pair of pairs) {
+    assert.notEqual(pair.a, pair.b);
+    assert.equal(one(`${pair.a} was great`).length, 1);
+  }
 }
 
 console.log("selfcheck OK");

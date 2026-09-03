@@ -297,10 +297,12 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [aliasFor, setAliasFor] = useState("");
   const [aliasDraft, setAliasDraft] = useState("");
   const [scopeFor, setScopeFor] = useState("");
+  const [showRareNames, setShowRareNames] = useState(false);
   const [roster, setRoster] = useState<{
     roster: { artists: Array<{ name: string; aliases: string[]; studios: string[] }>; blocked: string[] };
     studioUsage: Array<{ name: string; scoped: string[]; studios: Array<{ studio: string; count: number }>; multiStudio: boolean }>;
     knownStudios: string[];
+    minCount: number;
     suggestions: Array<{ name: string; count: number; studios: string[]; reviews: SuggestionReview[] }>;
     aliasCandidates: Array<{ candidate: string; artist: string; similarity: number; count: number; reviews: SuggestionReview[] }>;
     duplicates: Array<{ a: string; b: string; similarity: number }>;
@@ -663,14 +665,14 @@ export default function Dashboard({ user }: { user: AppUser }) {
     else { const data = await response.json().catch(() => null); setToast(data?.error || "Could not invite user."); }
   }
 
-  async function loadRoster() {
-    const response = await fetch("/api/admin/artists");
+  async function loadRoster(min?: number) {
+    const response = await fetch(`/api/admin/artists${min === 1 ? "?min=1" : ""}`);
     if (response.ok) setRoster(await response.json());
     else setToast("Could not load the artist roster.");
   }
 
   async function rosterAction(action: string, name: string, into?: string) {
-    const response = await fetch("/api/admin/artists", {
+    const response = await fetch(`/api/admin/artists${showRareNames ? "?min=1" : ""}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, name, into }),
@@ -688,7 +690,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
   }
 
   async function setScope(artist: string, studios: string[]) {
-    const response = await fetch("/api/admin/artists", {
+    const response = await fetch(`/api/admin/artists${showRareNames ? "?min=1" : ""}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "scope", name: artist, studios }),
@@ -822,12 +824,27 @@ export default function Dashboard({ user }: { user: AppUser }) {
               </>
             )}
 
-            {roster.suggestions.filter((suggestion) => !roster.aliasCandidates.some((c) => c.candidate === suggestion.name)).length > 0 && (
+            {(() => {
+              const pending = roster.suggestions.filter((suggestion) => !roster.aliasCandidates.some((c) => c.candidate === suggestion.name));
+              return (
               <>
                 <h3 className="artists-heading">Found in reviews, not on the roster</h3>
-                <p className="artists-note">Named at least twice. Nothing here affects a KPI until you add it.</p>
+                <p className="artists-note">
+                  Named at least {roster.minCount === 1 ? "once" : "twice"}. Nothing here affects a KPI until you add it.{" "}
+                  <button
+                    className="inline-toggle"
+                    onClick={() => { const next = !showRareNames; setShowRareNames(next); loadRoster(next ? 1 : 2); }}
+                  >
+                    {showRareNames ? "hide names mentioned only once" : "also show names mentioned only once"}
+                  </button>
+                </p>
+                {!pending.length && (
+                  <div className="empty-state">
+                    Every name the search finds is already on the roster or rejected.
+                  </div>
+                )}
                 <div className="artists-list">
-                  {roster.suggestions.filter((suggestion) => !roster.aliasCandidates.some((c) => c.candidate === suggestion.name)).map((suggestion) => (
+                  {pending.map((suggestion) => (
                     <div className={`artists-row${openEvidence === `sugg-${suggestion.name}` ? " expanded" : ""}`} key={`sugg-${suggestion.name}`}>
                       <div>
                         <b>{suggestion.name}</b>
@@ -846,7 +863,8 @@ export default function Dashboard({ user }: { user: AppUser }) {
                   ))}
                 </div>
               </>
-            )}
+              );
+            })()}
 
             {roster.duplicates.length > 0 && (
               <>

@@ -319,6 +319,11 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .dark-mode .scope-options label { background: #1b2421; border-color: #303d37; }
 .dark-mode .scope-options small { color: #7d8a82; }
 
+/* Inline text toggle inside a note line. */
+.inline-toggle { border: 0; background: transparent; padding: 0; color: var(--coral); font: inherit; text-decoration: underline; cursor: pointer; }
+.inline-toggle:hover { text-decoration: none; }
+.inline-toggle:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; border-radius: 3px; }
+
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }

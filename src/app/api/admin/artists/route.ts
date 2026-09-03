@@ -13,9 +13,12 @@ async function requireAdmin() {
   return user?.role === "admin" ? null : NextResponse.json({ error: "Admin access required." }, { status: 403 });
 }
 
-function payload(roster: Roster) {
+function payload(roster: Roster, minCount = 2) {
   const reviews = readWorkspace().reviews.map((review) => ({ text: review.text, studio: review.studio, author: review.author, date: review.date }));
-  const suggestions = discoverArtists(reviews, roster);
+  // Two mentions is the default because one-off mis-parses are common, but a real
+  // artist can sit below it - Inka has exactly one mention. minCount=1 makes those
+  // reachable, so no genuine name is invisible the way Paige was.
+  const suggestions = discoverArtists(reviews, roster, minCount);
   return {
     roster,
     // Names the grammar proposes that nobody has confirmed or rejected yet.
@@ -26,6 +29,7 @@ function payload(roster: Roster) {
     // Existing entries similar enough to be one person. Confirmation only:
     // Holly and Molly score alike and are different people.
     duplicates: duplicateSuggestions(roster),
+    minCount,
     // Where each artist's name actually shows up, so scoping is a decision made
     // against evidence rather than a rule applied blindly.
     studioUsage: studioBreakdown(reviews, roster),
@@ -33,10 +37,11 @@ function payload(roster: Roster) {
   };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const denied = await requireAdmin();
   if (denied) return denied;
-  return NextResponse.json(payload(readRoster()));
+  const min = Number(new URL(request.url).searchParams.get("min"));
+  return NextResponse.json(payload(readRoster(), min === 1 ? 1 : 2));
 }
 
 export async function POST(request: Request) {
@@ -101,5 +106,6 @@ export async function POST(request: Request) {
   }
 
   writeRoster(roster);
-  return NextResponse.json(payload(readRoster()));
+  const min = Number(new URL(request.url).searchParams.get("min"));
+  return NextResponse.json(payload(readRoster(), min === 1 ? 1 : 2));
 }
