@@ -258,6 +258,10 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .artists-list { display: grid; gap: 6px; }
 .artists-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px; background: #fbfcfa; }
 .artists-row > div:first-child { flex: 1; min-width: 130px; }
+/* Three verdict buttons on one pair row. Grouped so they wrap together onto the
+   next line instead of one of them dangling - "Rianna / MariAnn" is long enough
+   to push the third button down on its own while a shorter pair fits. */
+.pair-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
 .artists-row b { display: block; font-size: 12px; }
 .artists-row small { display: block; margin-top: 2px; color: #87918b; font: 10px 'DM Mono', monospace; }
 .artists-row button { flex-shrink: 0; padding: 6px 10px; border: 0; border-radius: 5px; background: var(--coral); color: white; font: 600 10px 'DM Mono', monospace; cursor: pointer; transition: filter .15s; }

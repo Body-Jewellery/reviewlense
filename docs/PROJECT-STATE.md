@@ -82,7 +82,12 @@ password rotation.
 Three things that decide what every KPI says used to be constants in source and
 are now files on the volume, editable in Settings:
 
-- `artists.json` - the roster. Who counts as an artist.
+- `artists.json` - the roster. Who counts as an artist, plus `blocked` (names
+  rejected as staff) and `distinctPairs` (pairs judged to be two different
+  people). Both exist for the same reason: suggestions are recomputed from the
+  roster on every read, so a rejection that is not stored is a rejection that
+  gets asked again forever. Holly and Molly score 0.75 and are two people; the
+  panel used to offer them on every single load.
 - `settings.json` - topic rules, the sentiment star thresholds, per-review
   sentiment overrides, and the shared reward shortlist.
 

@@ -425,6 +425,7 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
       { name: "Paige", aliases: [], studios: [] },
     ],
     blocked: [],
+    distinctPairs: [],
     updatedAt: null,
   };
   assert.deepEqual(matchArtists("Izzy was lovely", scoped, "Liverpool"), ["Izzy"], "matches at a studio she is scoped to");
@@ -437,7 +438,7 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
 
   // An empty studio list must mean "everywhere", never "nowhere" - that default
   // is what stops scoping from splitting an artist who covers two branches.
-  const unscopedOnly = { artists: [{ name: "Boo", aliases: [], studios: [] }], blocked: [], updatedAt: null };
+  const unscopedOnly = { artists: [{ name: "Boo", aliases: [], studios: [] }], blocked: [], distinctPairs: [], updatedAt: null };
   for (const studio of ["Trafford", "Liverpool", "Bluewater", "Oxford Street", "Edinburgh"]) {
     assert.deepEqual(matchArtists("Boo was great", unscopedOnly, studio), ["Boo"], `unscoped artist counts at ${studio}`);
   }
@@ -448,7 +449,7 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
     { text: "Izzy was lovely", studio: "Liverpool" },
     { text: "Izzy did my helix", studio: "Trafford" },
     { text: "Paige was lovely", studio: "Trafford" },
-  ], { artists: [{ name: "Izzy", aliases: [], studios: [] }, { name: "Paige", aliases: [], studios: [] }], blocked: [], updatedAt: null });
+  ], { artists: [{ name: "Izzy", aliases: [], studios: [] }, { name: "Paige", aliases: [], studios: [] }], blocked: [], distinctPairs: [], updatedAt: null });
   const izzy = usage.find((u) => u.name === "Izzy");
   assert.equal(izzy?.multiStudio, true, "two studios is flagged as worth a look");
   assert.deepEqual(izzy?.studios.map((x) => x.studio).sort(), ["Liverpool", "Trafford"]);
@@ -462,7 +463,7 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   // It said 0.80 for Holly/Molly, which nobody had measured; it is 0.75.
   const twoNames = (a: string, b: string) => duplicateSuggestions({
     artists: [{ name: a, aliases: [], studios: [] }, { name: b, aliases: [], studios: [] }],
-    blocked: [], updatedAt: null,
+    blocked: [], distinctPairs: [], updatedAt: null,
   });
   assert.equal(twoNames("Holly", "Molly")[0]?.similarity, 0.75, "Holly/Molly score exactly what the comment claims");
   assert.equal(twoNames("Mollie", "Molly").length, 0, "and a pair below the threshold is not offered as a duplicate");
@@ -498,7 +499,7 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
 {
   // A roster entry typed in lower case could never match, because the
   // capitalisation check was applied to the owner's spelling, not the review's.
-  const lower = { artists: [{ name: "rose", aliases: [], studios: [] }], blocked: [], updatedAt: null };
+  const lower = { artists: [{ name: "rose", aliases: [], studios: [] }], blocked: [], distinctPairs: [], updatedAt: null };
   assert.deepEqual(matchArtists("Rose was lovely", lower), ["rose"], "an ambiguous name matches however the owner typed it");
   assert.deepEqual(matchArtists("the prices rose sharply", lower), [], "and still requires a capital in the review");
   assert.deepEqual(matchArtists("ROSE was lovely", lower), ["rose"], "including all caps");
@@ -834,15 +835,15 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   const brooke = { name: "Brooke", aliases: ["Brook"], studios: [] };
   const rokas = { name: "Rokas", aliases: [], studios: [] };
   const rok = [{ name: "Rok", count: 1, studios: [], reviews: [] }];
-  const forward = aliasSuggestions(rok as never, { artists: [brooke, rokas], blocked: [], updatedAt: null });
-  const reversed = aliasSuggestions(rok as never, { artists: [rokas, brooke], blocked: [], updatedAt: null });
+  const forward = aliasSuggestions(rok as never, { artists: [brooke, rokas], blocked: [], distinctPairs: [], updatedAt: null });
+  const reversed = aliasSuggestions(rok as never, { artists: [rokas, brooke], blocked: [], distinctPairs: [], updatedAt: null });
   assert.equal(forward[0].artist, reversed[0].artist, "the same roster in a different order must give the same answer");
   assert.equal(forward[0].artist, "Rokas", "and a prefix match beats an equal-scoring non-prefix");
   // The matched term has to travel with the suggestion. Telling the owner "Rok
   // looks like Brooke" when the string that matched was "Brook" asks them to
   // confirm a merge without showing what it was based on.
   assert.equal(forward[0].via, "Rokas");
-  const brookOnly = aliasSuggestions(rok as never, { artists: [brooke], blocked: [], updatedAt: null });
+  const brookOnly = aliasSuggestions(rok as never, { artists: [brooke], blocked: [], distinctPairs: [], updatedAt: null });
   assert.equal(brookOnly[0].via, "Brook", "when an alias is what matched, the alias is what is reported");
   assert.equal(brookOnly[0].artist, "Brooke", "while the merge target stays the canonical name");
 }
@@ -859,6 +860,7 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
       { name: "Marguerite", aliases: ["Maggie"], studios: ["Edinburgh"] },
     ],
     blocked: ["Paige"],
+    distinctPairs: [],
     updatedAt: null,
   };
 
@@ -898,7 +900,7 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
 
   // The fabricated aliases that are still on live rosters must be reportable.
   const dead = unevidencedTerms(
-    { artists: [{ name: "Izzy", aliases: ["Izzie", "Issy"], studios: [] }], blocked: [], updatedAt: null },
+    { artists: [{ name: "Izzy", aliases: ["Izzie", "Issy"], studios: [] }], blocked: [], distinctPairs: [], updatedAt: null },
     [{ text: "izzy was lovely" }],
   );
   assert.deepEqual(dead.map((d) => d.term).sort(), ["Issy", "Izzie"], "an alias in no review is flagged");
@@ -935,6 +937,96 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
     if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// ---------------------------------------------------------------------------
+// "They are two different people" - the third answer the duplicates panel was
+// missing. Similarity is recomputed from the roster on every read, so without a
+// stored verdict Holly/Molly was re-offered on every load, forever.
+// ---------------------------------------------------------------------------
+
+{
+  const { confirmedDistinct, pairKey, writeRoster: write, readRoster: read } = await import("../src/lib/artists");
+
+  const twoPeople = {
+    artists: [
+      { name: "Holly", aliases: [], studios: [] },
+      { name: "Molly", aliases: [], studios: [] },
+      { name: "Gemma", aliases: [], studios: [] },
+      { name: "Jemma", aliases: [], studios: [] },
+    ],
+    blocked: [],
+    distinctPairs: [],
+    updatedAt: null,
+  };
+
+  // Both pairs score 0.75, so both are offered.
+  const offered = duplicateSuggestions(twoPeople).map((p) => [p.a, p.b].sort().join("/"));
+  assert.ok(offered.includes("Holly/Molly"), "a similar pair is offered");
+  assert.ok(offered.includes("Gemma/Jemma"), "and so is the other");
+
+  // Settle one. It must disappear, and ONLY it.
+  const settled = { ...twoPeople, distinctPairs: [pairKey("Holly", "Molly")] };
+  const after = duplicateSuggestions(settled).map((p) => [p.a, p.b].sort().join("/"));
+  assert.ok(!after.includes("Holly/Molly"), "a pair settled as two people is not offered again");
+  assert.ok(after.includes("Gemma/Jemma"), "and settling one pair does not silence another");
+
+  // The verdict must not depend on which way round the pair was stored, or the
+  // panel would re-offer it the moment the roster order changed.
+  assert.equal(pairKey("Holly", "Molly"), pairKey("Molly", "Holly"), "the key is order-independent");
+  assert.equal(pairKey(" holly ", "MOLLY"), pairKey("Molly", "Holly"), "and case- and space-insensitive");
+  const reversed = { ...twoPeople, artists: [...twoPeople.artists].reverse(), distinctPairs: [pairKey("Molly", "Holly")] };
+  assert.ok(
+    !duplicateSuggestions(reversed).some((p) => [p.a, p.b].sort().join("/") === "Holly/Molly"),
+    "reversing the roster does not re-open a settled pair",
+  );
+
+  // Settling must not change attribution: they are still two artists.
+  assert.deepEqual(matchArtists("Holly was lovely", settled).sort(), ["Holly"]);
+  assert.deepEqual(matchArtists("Molly was lovely", settled).sort(), ["Molly"]);
+
+  // The decision has to be visible, or it is an invisible permanent choice.
+  const shown = confirmedDistinct(settled);
+  assert.equal(shown.length, 1);
+  assert.deepEqual([shown[0].a, shown[0].b].sort(), ["Holly", "Molly"]);
+  // ...and only while both names still exist. One removed makes it moot, and
+  // offering an "undo" for a name that is gone would be nonsense.
+  const oneGone = { ...settled, artists: settled.artists.filter((a) => a.name !== "Molly") };
+  assert.deepEqual(confirmedDistinct(oneGone), [], "a pair is hidden once a name is gone");
+
+  // Round-trip through the file, including a hand-edited or legacy shape.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-distinct-"));
+  const previous = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  try {
+    write(settled);
+    assert.deepEqual(read().distinctPairs, [pairKey("Holly", "Molly")], "the verdict survives a write and read");
+
+    // A roster file written before this field existed must not crash or
+    // resurrect anything.
+    fs.writeFileSync(path.join(dir, "artists.json"), JSON.stringify({ artists: [{ name: "Holly", aliases: [], studios: [] }], blocked: [] }));
+    assert.deepEqual(read().distinctPairs, [], "a legacy file reads as no settled pairs");
+
+    // A malformed entry is dropped rather than kept as a key that matches
+    // nothing; a differently-cased one is normalised, not duplicated.
+    fs.writeFileSync(path.join(dir, "artists.json"), JSON.stringify({
+      artists: [{ name: "Holly", aliases: [], studios: [] }, { name: "Molly", aliases: [], studios: [] }],
+      blocked: [],
+      distinctPairs: ["Holly|Molly", "molly|holly", "nonsense-no-separator", 42, null],
+    }));
+    assert.deepEqual(read().distinctPairs, [pairKey("Holly", "Molly")], "malformed entries dropped, duplicates collapsed");
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Applying the seed must not re-open a settled pair.
+  const { mergeSeed: merge } = await import("../src/lib/artists");
+  assert.deepEqual(
+    merge(settled).roster.distinctPairs,
+    [pairKey("Holly", "Molly")],
+    "merge-seed carries the verdict across",
+  );
 }
 
 console.log("selfcheck OK");

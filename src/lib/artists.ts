@@ -45,8 +45,30 @@ export type Roster = {
   artists: RosterArtist[];
   /** Terms explicitly rejected - venue, brand, anything a suggestion got wrong. */
   blocked: string[];
+  /**
+   * Pairs the owner has judged to be two different people, as `pairKey` keys.
+   *
+   * Similarity is recomputed from the roster on every read, so without this a
+   * pair that scores above the threshold is proposed again forever. Holly and
+   * Molly score 0.75 and are two people; the panel offered them on every single
+   * load, with no way to say so. Rejecting a name was already remembered in
+   * `blocked` - rejecting a *merge* was not, and the two decisions deserve the
+   * same treatment.
+   */
+  distinctPairs: string[];
   updatedAt: string | null;
 };
+
+/**
+ * Order-independent key for a pair of names.
+ *
+ * Sorted and lower-cased so "Holly/Molly" and "molly / Holly" are the same
+ * decision. Without that, the panel would re-offer the pair as soon as the
+ * roster order changed and the two names swapped sides.
+ */
+export function pairKey(a: string, b: string) {
+  return [a.trim().toLowerCase(), b.trim().toLowerCase()].sort().join("|");
+}
 
 /**
  * First names that are also ordinary English words. A roster entry in this set
@@ -159,6 +181,7 @@ export const DEFAULT_ROSTER: Roster = {
     { name: "Inka", aliases: [], studios: [] },
   ],
   blocked: [],
+  distinctPairs: [],
   updatedAt: null,
 };
 
@@ -191,6 +214,16 @@ export function readRoster(): Roster {
           studios: Array.isArray(a.studios) ? a.studios.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [],
         })),
       blocked: Array.isArray(parsed.blocked) ? parsed.blocked.filter((b) => typeof b === "string") : [],
+      // Normalised on read as well as on write: a hand-edited file, or one
+      // written before this field existed, must not resurrect a merge the owner
+      // already rejected - nor silently keep a malformed entry that matches
+      // nothing.
+      distinctPairs: Array.isArray(parsed.distinctPairs)
+        ? [...new Set(parsed.distinctPairs.filter((x): x is string => typeof x === "string" && x.includes("|")).map((x) => {
+            const [left, right] = x.split("|");
+            return pairKey(left, right);
+          }))]
+        : [],
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
     };
   } catch {
@@ -220,6 +253,8 @@ export function readRoster(): Roster {
  *   nobody chose would silently drop reviews from other branches.
  */
 export function mergeSeed(current: Roster, seed: Roster = DEFAULT_ROSTER) {
+  // structuredClone carries blocked and distinctPairs across untouched, which is
+  // the point: applying a seed must not re-open a merge the owner has settled.
   const next = structuredClone(current);
   const blocked = new Set(next.blocked.map((term) => term.toLowerCase()));
   const addedArtists: string[] = [];
@@ -633,14 +668,44 @@ export function aliasSuggestions(suggestions: Suggestion[], roster: Roster = rea
  */
 export function duplicateSuggestions(roster: Roster = readRoster()) {
   const names = roster.artists.map((a) => a.name);
+  // A pair the owner has already judged to be two people is not a question any
+  // more. Recomputing similarity every read meant Holly/Molly came back on
+  // every load, forever, with no way to dismiss it.
+  const settled = new Set(roster.distinctPairs);
   const pairs: Array<{ a: string; b: string; similarity: number }> = [];
   for (let i = 0; i < names.length; i++) {
     for (let j = i + 1; j < names.length; j++) {
+      if (settled.has(pairKey(names[i], names[j]))) continue;
       const similarity = ratio(names[i].toLowerCase(), names[j].toLowerCase());
       if (similarity >= DUPLICATE_THRESHOLD) pairs.push({ a: names[i], b: names[j], similarity: Math.round(similarity * 100) / 100 });
     }
   }
-  return pairs.sort((x, y) => y.similarity - x.similarity);
+  return pairs.sort((x, y) => y.similarity - x.similarity || a11(x, y));
+}
+
+/** Stable ordering for equal scores, so the list does not reshuffle on reload. */
+function a11(x: { a: string; b: string }, y: { a: string; b: string }) {
+  return `${x.a}/${x.b}`.localeCompare(`${y.a}/${y.b}`);
+}
+
+/**
+ * Pairs the owner has confirmed are different people, with both names still on
+ * the roster. Shown so the decision is visible and reversible - a permanent
+ * choice with no way back is how `blocked` would have gone wrong too.
+ */
+export function confirmedDistinct(roster: Roster = readRoster()) {
+  const byKey = new Map<string, string>();
+  for (const artist of roster.artists) byKey.set(artist.name.toLowerCase(), artist.name);
+  const out: Array<{ a: string; b: string; key: string }> = [];
+  for (const key of roster.distinctPairs) {
+    const [left, right] = key.split("|");
+    const a = byKey.get(left);
+    const b = byKey.get(right);
+    // Both must still exist. One removed or merged away makes the decision moot,
+    // and showing it would invite the owner to "undo" something already gone.
+    if (a && b) out.push({ a, b, key });
+  }
+  return out.sort((x, y) => `${x.a}/${x.b}`.localeCompare(`${y.a}/${y.b}`));
 }
 
 /** Dice coefficient over character bigrams - enough to rank near-spellings. */

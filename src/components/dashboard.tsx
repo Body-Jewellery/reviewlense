@@ -375,6 +375,8 @@ export default function Dashboard({ user }: { user: AppUser }) {
     // matched was Brooke's alias "Brook".
     aliasCandidates: Array<{ candidate: string; artist: string; via: string; similarity: number; count: number; reviews: SuggestionReview[] }>;
     duplicates: Array<{ a: string; b: string; similarity: number }>;
+    /** Pairs already settled as two people, so the choice stays reversible. */
+    distinct: Array<{ a: string; b: string; key: string }>;
     /** Roster terms that occur in no stored review, so they can never match. */
     unevidencedTerms: Array<{ term: string; artist: string; kind: "name" | "alias" }>;
   } | null>(null);
@@ -1072,6 +1074,27 @@ export default function Dashboard({ user }: { user: AppUser }) {
     }
   }
 
+/**
+ * Plain-language confirmation of a roster edit.
+ *
+ * This used to be `Roster updated: ${action} ${name}` verbatim, which for the
+ * new pair actions read "Roster updated: distinct Holly." - the action name
+ * leaking into the UI, and the other half of the pair missing entirely.
+ */
+function describeRosterAction(action: string, name: string, into?: string) {
+  switch (action) {
+    case "add": return `${name} added to the roster.`;
+    case "remove": return `${name} removed from the roster.`;
+    case "block": return `${name} rejected. It will not be suggested again.`;
+    case "unblock": return `${name} is no longer rejected.`;
+    case "alias": return `${name} now counts as ${into}.`;
+    case "unalias": return `${name} is no longer a spelling of anyone.`;
+    case "distinct": return `${name} and ${into} kept as two people. This pair will not be suggested again.`;
+    case "undistinct": return `${name} and ${into} can be suggested as a match again.`;
+    default: return `Roster updated.`;
+  }
+}
+
   async function rosterAction(action: string, name: string, into?: string) {
     const response = await fetch(`/api/admin/artists${showRareNames ? "?min=1" : ""}`, {
       method: "POST",
@@ -1084,7 +1107,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
       // Artists are matched server-side, so the reviews have to be refetched for
       // the change to reach the feed, the ranking and the mention cards.
       void loadData();
-      setToast(`Roster updated: ${action} ${name}.`);
+      setToast(describeRosterAction(action, name, into));
     } else {
       setToast(data.error || "Could not update the roster.");
     }
@@ -1331,8 +1354,40 @@ export default function Dashboard({ user }: { user: AppUser }) {
                   {roster.duplicates.map((pair) => (
                     <div className="artists-row" key={`dup-${pair.a}-${pair.b}`}>
                       <div><b>{pair.a} / {pair.b}</b><small>similarity {pair.similarity}</small></div>
-                      <button onClick={() => rosterAction("alias", pair.b, pair.a)}>Same as {pair.a}</button>
-                      <button className="ghost" onClick={() => rosterAction("alias", pair.a, pair.b)}>Same as {pair.b}</button>
+                      <div className="pair-actions">
+                        <button onClick={() => rosterAction("alias", pair.b, pair.a)}>Same as {pair.a}</button>
+                        <button className="ghost" onClick={() => rosterAction("alias", pair.a, pair.b)}>Same as {pair.b}</button>
+                        {/* The third answer. Without it a pair that genuinely is
+                            two people had no resolution and returned on every
+                            load, because similarity is recomputed each read. */}
+                        <button
+                          className="ghost"
+                          onClick={() => rosterAction("distinct", pair.a, pair.b)}
+                          title={`Keep ${pair.a} and ${pair.b} as two people and stop asking`}
+                        >
+                          Different people
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {roster.distinct.length > 0 && (
+              <>
+                <h3 className="artists-heading">Confirmed as different people ({roster.distinct.length})</h3>
+                <p className="artists-note">
+                  These pairs are no longer suggested. Undo one if you decide they are the same
+                  person after all.
+                </p>
+                <div className="artists-list">
+                  {roster.distinct.map((pair) => (
+                    <div className="artists-row" key={`distinct-${pair.key}`}>
+                      <div><b>{pair.a} / {pair.b}</b><small>kept separate</small></div>
+                      <button className="ghost" onClick={() => rosterAction("undistinct", pair.a, pair.b)}>
+                        Undo
+                      </button>
                     </div>
                   ))}
                 </div>

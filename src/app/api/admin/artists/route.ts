@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { appUser } from "@/lib/app-auth";
 import { readWorkspace } from "@/lib/store";
-import { DEFAULT_ROSTER, aliasSuggestions, discoverArtists, duplicateSuggestions, mergeSeed, readRoster, studioBreakdown, unevidencedTerms, writeRoster } from "@/lib/artists";
+import { DEFAULT_ROSTER, aliasSuggestions, confirmedDistinct, discoverArtists, duplicateSuggestions, mergeSeed, pairKey, readRoster, studioBreakdown, unevidencedTerms, writeRoster } from "@/lib/artists";
 import type { Roster } from "@/lib/artists";
 
 /**
@@ -26,6 +26,18 @@ async function requireAdmin() {
   return user?.role === "admin" ? null : NextResponse.json({ error: "Admin access required." }, { status: 403 });
 }
 
+/**
+ * Drops every settled pair that mentions this name.
+ *
+ * Called when a name is removed, blocked or merged away: the pair it belonged to
+ * is no longer a live question, and a stale entry would silently reapply the old
+ * verdict if that name ever came back.
+ */
+function forgetPairsFor(pairs: string[], name: string) {
+  const lower = name.trim().toLowerCase();
+  return pairs.filter((key) => !key.split("|").includes(lower));
+}
+
 function payload(roster: Roster, minCount = 2) {
   const reviews = readWorkspace().reviews.map((review) => ({ text: review.text, studio: review.studio, author: review.author, date: review.date }));
   // Two mentions is the default because one-off mis-parses are common, but a real
@@ -42,6 +54,9 @@ function payload(roster: Roster, minCount = 2) {
     // Existing entries similar enough to be one person. Confirmation only:
     // Holly and Molly score alike and are different people.
     duplicates: duplicateSuggestions(roster),
+    // Pairs already settled as two people. Listed so the choice can be undone -
+    // a permanent decision with no way back is a trap, however well meant.
+    distinct: confirmedDistinct(roster),
     minCount,
     // Where each artist's name actually shows up, so scoping is a decision made
     // against evidence rather than a rule applied blindly.
@@ -132,10 +147,12 @@ export async function POST(request: Request) {
       roster.blocked = roster.blocked.filter((b) => b.toLowerCase() !== name.toLowerCase());
     } else if (action === "remove") {
       roster.artists = roster.artists.filter((a) => a.name.toLowerCase() !== name.toLowerCase());
+      roster.distinctPairs = forgetPairsFor(roster.distinctPairs, name);
     } else if (action === "block") {
       // Rejecting a suggestion has to be remembered, or discovery proposes it again
       // on every load.
       roster.artists = roster.artists.filter((a) => a.name.toLowerCase() !== name.toLowerCase());
+      roster.distinctPairs = forgetPairsFor(roster.distinctPairs, name);
       if (!roster.blocked.some((b) => b.toLowerCase() === name.toLowerCase())) roster.blocked.push(name);
     } else if (action === "unblock") {
       roster.blocked = roster.blocked.filter((b) => b.toLowerCase() !== name.toLowerCase());
@@ -154,12 +171,37 @@ export async function POST(request: Request) {
         roster.artists = roster.artists.filter((a) => a.name.toLowerCase() !== name.toLowerCase());
       }
       if (!target.aliases.some((x) => x.toLowerCase() === name.toLowerCase())) target.aliases.push(name);
+      // Merging is the opposite verdict to "different people", so any settled
+      // pair mentioning the name that just became an alias is now wrong. Left
+      // in place it would contradict the roster, and would come back to life if
+      // the name were ever split out again.
+      roster.distinctPairs = forgetPairsFor(roster.distinctPairs, name);
     } else if (action === "scope") {
       // Empty list means every studio. Restricting is always opt-in.
       const target = find(name);
       if (!target) throw new Error(`${name} is not on the roster.`);
       const studios = Array.isArray(body?.studios) ? body.studios.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [];
       target.studios = [...new Set(studios)];
+    } else if (action === "distinct") {
+      // "They are two different people." The third answer the panel was missing:
+      // it offered only "merge into A" or "merge into B", so a pair that is
+      // genuinely two people had no resolution and came back on every load.
+      const other = body?.into?.trim();
+      if (!other) throw new Error("Name the other artist in the pair.");
+      if (other.toLowerCase() === name.toLowerCase()) throw new Error("That is one name, not a pair.");
+      // Both must actually be on the roster. Marking a pair distinct when one
+      // side does not exist would store a decision that can never be shown or
+      // undone, and would silently resurrect if that name were added later.
+      if (!find(name)) throw new Error(`${name} is not on the roster.`);
+      if (!find(other)) throw new Error(`${other} is not on the roster.`);
+      const key = pairKey(name, other);
+      if (!roster.distinctPairs.includes(key)) roster.distinctPairs.push(key);
+    } else if (action === "undistinct") {
+      // Undo. The pair returns to the suggestions list.
+      const other = body?.into?.trim();
+      if (!other) throw new Error("Name the other artist in the pair.");
+      const key = pairKey(name, other);
+      roster.distinctPairs = roster.distinctPairs.filter((entry) => entry !== key);
     } else if (action === "unalias") {
       for (const artist of roster.artists) {
         artist.aliases = artist.aliases.filter((x) => x.toLowerCase() !== name.toLowerCase());
