@@ -409,7 +409,7 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .reply-panel { margin-top: 11px; padding: 12px 13px; border-radius: 6px; border: 1px solid var(--line); background: #fafbf9; }
 .reply-panel.draft { border-color: #f0d9d0; background: #fffaf8; }
 .reply-panel.replied { border-color: #cfe4d2; background: #f5faf5; }
-.reply-panel b { display: block; font: 10px 'DM Mono', monospace; letter-spacing: .4px; text-transform: uppercase; color: #7d8a83; }
+.reply-panel > b { display: block; font: 10px 'DM Mono', monospace; letter-spacing: .4px; text-transform: uppercase; color: #7d8a83; }
 .reply-panel p { margin: 8px 0 0; font-size: 12px; line-height: 1.55; color: #46544e; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reply-panel small { display: block; margin-top: 9px; color: #8b968f; font-size: 10px; line-height: 1.45; }
 .reply-panel-actions { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
@@ -422,7 +422,7 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .dark-mode .reply-panel { background: #1b2320; border-color: #2f3b35; }
 .dark-mode .reply-panel.draft { background: #2a201e; border-color: #58403a; }
 .dark-mode .reply-panel.replied { background: #1c2a21; border-color: #3a5442; }
-.dark-mode .reply-panel b { color: #a1ada5; }
+.dark-mode .reply-panel > b { color: #a1ada5; }
 .dark-mode .reply-panel p { color: #dbe4dd; }
 .dark-mode .reply-panel small { color: #9dab9f; }
 .dark-mode .reply-panel-actions button { background: #5a3932; color: #ffd0c3; }
@@ -448,6 +448,21 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .dark-mode .reply-option { color: #a1ada5; }
 .dark-mode .reply-option:hover { background: #2f3e37; color: var(--ink); }
 .dark-mode .reply-option.active { background: #edf1eb; color: #161d1b; }
+
+/* "Reply on Google" - the action that leaves the app to actually post. Given
+   the same weight as Copy, because those two together are the whole job. */
+.reply-go {
+  display: inline-flex; align-items: center;
+  background: #f5e7e2; color: #b45e4b;
+  border-radius: 4px; padding: 6px 12px;
+  font-size: 10px; font-weight: 700; text-decoration: none; white-space: nowrap;
+}
+.reply-go:hover, .reply-go:focus-visible { background: #efd9d1; }
+/* The footnote carries a second link, so it needs a link colour of its own. */
+.reply-panel small a { color: var(--coral); text-decoration: underline; }
+.dark-mode .reply-go { background: #5a3932; color: #ffd0c3; }
+.dark-mode .reply-go:hover, .dark-mode .reply-go:focus-visible { background: #6b453d; }
+.dark-mode .reply-panel small a { color: #ff9b82; }
 
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
@@ -476,7 +491,9 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
   .topic-delete, .window-option { min-height: 44px; min-width: 44px; }
   /* An inline anchor ignores min-height, so give it a box first. */
   .google-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
-  .reply-button, .reply-panel-actions button { min-height: 44px; }
+  .reply-button, .reply-panel-actions button, .reply-go { min-height: 44px; }
+  /* Copy, Reply on Google and Read the review do not fit one phone row. */
+  .reply-panel-actions { flex-wrap: wrap; }
   /* Three segments do not fit one phone row at 9px with counts, so the control
      scrolls rather than wrapping into a ragged two-and-one. */
   .reply-picker { max-width: 100%; overflow-x: auto; }

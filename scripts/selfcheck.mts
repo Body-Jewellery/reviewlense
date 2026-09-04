@@ -16,6 +16,7 @@ import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, 
 import { DEFAULT_SETTINGS, FILTERS, readSettings } from "../src/lib/settings";
 import { deriveReviews } from "../src/lib/derive";
 import { replyStyle, styleBrief } from "../src/lib/reply-style";
+import { GOOGLE_BUSINESS_REVIEWS, ownerReplyUrl, placeIdFrom } from "../src/lib/google-links";
 import { monthCost, monthlyBudget } from "../src/lib/sync-budget";
 import { dayKeyFor } from "../src/lib/time";
 
@@ -1433,6 +1434,39 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   // Ordered left-to-right as the control reads: answered, everything, outstanding.
   const order = [...dashboard.matchAll(/value: "(replied|all|needs)"/g)].map((m) => m[1]);
   assert.deepEqual(order.slice(0, 3), ["replied", "all", "needs"], "left is replied, middle is all, right is needs");
+}
+
+// --- the reply link goes somewhere an owner can actually reply -----------------
+// The draft panel used to link to the review's own /maps/reviews/data=... URL,
+// which is the public view and has no reply control for anyone, owner included.
+// Probed on 04 Sep 2026: search.google.com/local/reviews?placeid=... is a 404,
+// so there is no per-review reply deeplink to use instead - the owner has to
+// land on a reviews surface. These assert we send them to one.
+{
+  assert.equal(GOOGLE_BUSINESS_REVIEWS, "https://business.google.com/reviews",
+    "Google's documented reviews screen, per support.google.com/business/answer/3474050");
+
+  const oxford = ownerReplyUrl("Tish Lyon", "Oxford Street");
+  assert.ok(oxford.startsWith("https://www.google.com/search?q="), "a Google search, which is what renders the owner panel");
+  assert.match(oxford, /Tish\+Lyon\+Oxford\+Street|Tish%20Lyon%20Oxford%20Street/, "scoped to the business and the branch");
+  // Never the public review URL, which is the whole bug.
+  assert.doesNotMatch(oxford, /\/maps\/reviews\//, "never the public review view");
+
+  // The all-studios pseudo-branch is not a place, so it must not be searched for.
+  assert.doesNotMatch(ownerReplyUrl("Tish Lyon", "All studios"), /All(\+|%20)studios/, "the pseudo-branch is dropped");
+  // A missing business name still produces a usable link rather than "undefined".
+  assert.doesNotMatch(ownerReplyUrl(undefined, "Liverpool"), /undefined/, "no undefined in the query");
+
+  // Anything the query carries has to be encoded, or an ampersand in a branch
+  // name would truncate the search.
+  assert.doesNotMatch(ownerReplyUrl("Tish Lyon & Co", "Bluewater"), /&(?!.*=)/, "the ampersand is encoded, not a second param");
+
+  // The place id is read out of the stored maps URL because PLACE_IDS is
+  // server-only and this runs in the browser.
+  const maps = "https://www.google.com/maps/search/?api=1&query=Tish%20Lyon&query_place_id=ChIJk12yPTwbdkgRg8YQ9H7woZI";
+  assert.equal(placeIdFrom(maps), "ChIJk12yPTwbdkgRg8YQ9H7woZI", "the place id is recovered");
+  assert.equal(placeIdFrom(undefined), "", "and absent input gives an empty string, not a crash");
+  assert.equal(placeIdFrom("https://www.google.com/maps/place/x"), "", "so does a URL without one");
 }
 
 console.log("selfcheck OK");
