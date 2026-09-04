@@ -40,11 +40,13 @@ export async function GET() {
     date: review.date,
   }));
 
-  // Two thresholds, because they mean different things to the reader: names
-  // seen twice are the ones the panel shows by default, and one-mention names
-  // are the ones it hides. Reporting only the first is what made a real artist
-  // invisible - Paige was named in six reviews and scored one under the old
-  // grammar, so she sat below the cut with nothing indicating she existed.
+  // Two thresholds, kept apart because the breakdown reads better split: names
+  // seen twice, and names seen exactly once. The panel now shows both by
+  // default - it used to hide the one-mention names behind a text link while
+  // this badge counted them, so the badge read 15 over a list showing 0.
+  // Reporting only the >=2 figure is what made a real artist invisible: Paige
+  // was named in six reviews and scored one under the old grammar, so she sat
+  // below the cut with nothing indicating she existed.
   const atTwo = discoverArtists(reviews, roster, 2).length;
   const atOne = discoverArtists(reviews, roster, 1).length;
 
@@ -52,7 +54,7 @@ export async function GET() {
     artists: roster.artists.length,
     /** Names found in reviews, not on the roster, seen at least twice. */
     suggestions: atTwo,
-    /** Of those, how many are only ever mentioned once - hidden by default. */
+    /** Names seen exactly once. Shown in the panel like any other suggestion. */
     mentionedOnce: Math.max(0, atOne - atTwo),
     /** Roster pairs similar enough to be one person and not yet settled. */
     duplicates: duplicateSuggestions(roster).length,

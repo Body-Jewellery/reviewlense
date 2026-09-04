@@ -366,6 +366,27 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .view-label { font: 500 10px 'DM Mono', monospace; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .view-field .window-picker { margin: 0; flex-wrap: wrap; }
 
+/* Link out to a review on Google. Sits in the right-hand slot of
+   .review-bottom, which is already justify-content: space-between. Kept quiet
+   until hover: it is on every card, so a coral link on all 496 would compete
+   with the sentiment pills and the artist tags for attention. */
+.google-link {
+  flex-shrink: 0;
+  margin-left: 12px;
+  color: #8b968f;
+  font: 10px 'DM Mono', monospace;
+  text-decoration: none;
+  white-space: nowrap;
+  padding: 4px 6px;
+  border-radius: 3px;
+}
+.google-link:hover, .google-link:focus-visible { color: var(--coral); background: #fff0eb; }
+/* The artist card stacks, so the link goes under the reward button rather than
+   beside it, and centres to match. */
+.artist-card .google-link { display: block; margin: 8px 0 0; text-align: center; }
+.dark-mode .google-link { color: #9dab9f; }
+.dark-mode .google-link:hover, .dark-mode .google-link:focus-visible { color: #ff9b82; background: #3d2a26; }
+
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }
@@ -391,6 +412,8 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
   /* min-height alone leaves these two at 44x21 and 44x26 - they are narrow, not
      short, so both axes have to be set. */
   .topic-delete, .window-option { min-height: 44px; min-width: 44px; }
+  /* An inline anchor ignores min-height, so give it a box first. */
+  .google-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
   .artists-row { padding: 10px; }
   .artists-row > div:first-child { flex-basis: 100%; }
   .artists-row button { min-height: 44px; flex: 1; min-width: 92px; }
