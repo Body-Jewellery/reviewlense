@@ -1516,4 +1516,44 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   }
 }
 
+// --- the reply sign-off is pinned, and beats the examples ---------------------
+// Measured on the live corpus: 153 replies close on "Team Tish" and 143 on
+// "Tish Team", plus one "Tish Lyon Team" and one "Tish Tam" typo. There is no
+// commonest wording to derive, so handing the model all four made it pick at
+// random. The owner chose one; these assert the prompt says so unambiguously.
+{
+  const signed = (reply: string): StoredReview => ({
+    ...review("so-" + reply.length, "2026-07-01T10:00:00.000Z", "Lovely, thank you."),
+    author: "Test Person",
+    replyText: "Hi Test,\n\nThank you.\n\n" + reply,
+  });
+  // A corpus that closes on the wording the owner did NOT pick, so a brief that
+  // merely echoed the measurement would fail this.
+  const corpus = [signed("Team Tish"), signed("Team Tish"), signed("Team Tish")];
+  const style = replyStyle(corpus);
+  assert.equal(style.signsOffRate, 1, "the corpus does sign off");
+  assert.deepEqual(style.signOffs, ["Team Tish"], "and it measures the wording it actually uses");
+
+  const pinned = styleBrief(style, "Tish Team");
+  assert.match(pinned, /exactly "Tish Team"/, "the chosen wording is stated exactly");
+  // The examples in the prompt will contradict it, and a few-shot example beats
+  // a bare instruction, so the brief has to say to ignore them.
+  assert.match(pinned, /Ignore that and use "Tish Team"/, "and the examples are explicitly overridden");
+  assert.doesNotMatch(pinned, /one of: "Team Tish"/, "the measured alternatives are no longer offered");
+
+  // Empty means go back to measuring, which is what it did before the setting.
+  const measured = styleBrief(style, "");
+  assert.match(measured, /exactly one of: "Team Tish"/, "empty falls back to the measurement");
+  assert.doesNotMatch(measured, /Ignore that/, "and then has nothing to override");
+  // Undefined behaves the same as empty, so an older caller does not change.
+  assert.equal(styleBrief(style), measured, "omitting the argument matches passing empty");
+
+  // Whitespace is not a choice.
+  assert.equal(styleBrief(style, "   "), measured, "a blank sign-off is not a pin");
+
+  // The shipped default is the wording the owner asked for.
+  assert.equal(readSettings().replySignOff, "Tish Team", "shipped default is the owner's choice");
+  assert.ok(!/[\r\n]/.test(readSettings().replySignOff), "and it is a single line - it becomes one prompt line");
+}
+
 console.log("selfcheck OK");

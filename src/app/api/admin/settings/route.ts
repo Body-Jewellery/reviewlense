@@ -49,6 +49,7 @@ export async function POST(request: Request) {
     sentimentValue?: string;
     studio?: string;
     url?: string;
+    signOff?: string;
   } | null;
 
   const action = body?.action;
@@ -121,6 +122,14 @@ export async function POST(request: Request) {
       if (value === "Positive" || value === "Neutral" || value === "Negative") settings.overrides[reviewId] = value;
       // Anything else clears it, so the rules take over again.
       else delete settings.overrides[reviewId];
+    } else if (action === "sign-off") {
+      // One line, and short. It is pasted into a prompt as the literal closing
+      // line, so a newline or a paragraph would rewrite the instruction rather
+      // than answer it. Empty is allowed and means "measure it from the corpus
+      // again", which is what happened before this setting existed.
+      const next = (body?.signOff || "").replace(/[\r\n]+/g, " ").trim();
+      if (next.length > 40) throw new Error("A sign-off has to be 40 characters or fewer.");
+      settings.replySignOff = next;
     } else if (action === "review-panel") {
       // The owner pastes the address-bar URL for one branch's reviews panel.
       // An empty URL clears that branch. Anything that is not the Google panel

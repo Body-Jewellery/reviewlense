@@ -45,5 +45,7 @@ export async function GET() {
     overriddenIds: Object.keys(settings.overrides),
     // Where "Reply on Google" goes, per branch. Owner-supplied, see settings.ts.
     reviewPanels: settings.reviewPanels,
+    /** The line every drafted reply closes on. Owner's choice, see settings.ts. */
+    replySignOff: settings.replySignOff,
   });
 }

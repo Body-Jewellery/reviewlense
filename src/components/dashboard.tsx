@@ -421,6 +421,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [reviewPanels, setReviewPanels] = useState<Record<string, string>>({});
   /** What is typed into each branch's panel field before it is saved. */
   const [panelDrafts, setPanelDrafts] = useState<Record<string, string>>({});
+  /** The exact line every drafted reply closes on. Owner's choice, from /api/data. */
+  const [signOff, setSignOff] = useState("");
+  const [signOffDraft, setSignOffDraft] = useState<string | null>(null);
   /**
    * Counts of roster decisions waiting, loaded with the page rather than when
    * the panel opens. The suggestion count used to live inside the modal, so the
@@ -566,9 +569,13 @@ export default function Dashboard({ user }: { user: AppUser }) {
         rewardShortlist?: string[];
         view?: ViewDefaults;
         reviewPanels?: Record<string, string>;
+        replySignOff?: string;
       };
       if (data.reviews) setReviewList(data.reviews as Review[]);
       if (data.reviewPanels && typeof data.reviewPanels === "object") setReviewPanels(data.reviewPanels as Record<string, string>);
+      // An empty string is a real setting - "measure it from the corpus" - so
+      // this checks the type, not the truthiness.
+      if (typeof data.replySignOff === "string") setSignOff(data.replySignOff);
       if (data.locations?.length) {
         // Merge onto the known branches but keep anything the server reports
         // that is not in that list: a sixth branch used to be dropped silently
@@ -1070,6 +1077,25 @@ export default function Dashboard({ user }: { user: AppUser }) {
       setToast(url ? `${studio}: reply link saved.` : `${studio}: reply link cleared.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Could not save the panel link.");
+    }
+  }
+
+  /** Saves the closing line every draft will use. Empty falls back to measuring it. */
+  async function saveSignOff() {
+    const next = (signOffDraft ?? signOff).trim();
+    try {
+      const response = await fetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "sign-off", signOff: next }),
+      });
+      const data = await response.json().catch(() => ({})) as { replySignOff?: string; error?: string };
+      if (!response.ok) throw new Error(data.error || "Could not save the sign-off.");
+      if (typeof data.replySignOff === "string") setSignOff(data.replySignOff);
+      setSignOffDraft(null);
+      setToast(next ? `Drafts will close on "${next}".` : "Sign-off will be taken from your own replies again.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not save the sign-off.");
     }
   }
 
@@ -1972,6 +1998,26 @@ function describeRosterAction(action: string, name: string, into?: string) {
                     </small>
                   </div>
                   <button className="settings-action" onClick={() => { loadRoster(); setShowSettings(false); setShowArtists(true); }}>Manage</button>
+                </div>
+              )}
+              {user.role === "admin" && (
+                <div className="settings-row signoff">
+                  <div>
+                    <b>Reply sign-off</b>
+                    <small>The exact line every drafted reply closes on. Your own replies are split between two wordings, so this is a choice rather than something measured. Clear it to go back to whichever your replies use most.</small>
+                  </div>
+                  <div className="signoff-field">
+                    <input
+                      type="text"
+                      maxLength={40}
+                      placeholder="measured from your replies"
+                      aria-label="Reply sign-off"
+                      value={signOffDraft ?? signOff}
+                      onChange={(event) => setSignOffDraft(event.target.value)}
+                      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void saveSignOff(); } }}
+                    />
+                    <button type="button" className="settings-action" disabled={signOffDraft === null || signOffDraft.trim() === signOff} onClick={saveSignOff}>Save</button>
+                  </div>
                 </div>
               )}
               {user.role === "admin" && (

@@ -168,7 +168,7 @@ export function replyStyle(reviews: StoredReview[], forRating?: number, limit = 
  * near 1 becomes "always", and anything in between is left unsaid rather than
  * turned into a coin flip the model would apply inconsistently.
  */
-export function styleBrief(style: ReplyStyle): string {
+export function styleBrief(style: ReplyStyle, signOff?: string): string {
   if (!style.sampleSize) {
     return [
       "No previous replies from this studio are stored yet, so there is no house voice to copy.",
@@ -200,7 +200,14 @@ export function styleBrief(style: ReplyStyle): string {
   if (never(style.exclamationRate)) lines.push("- Avoid exclamation marks.");
   if (always(style.emojiRate)) lines.push("- Use emoji.");
   if (never(style.emojiRate)) lines.push("- Never use emoji.");
-  if (always(style.signsOffRate) && style.signOffs.length) {
+  const pinned = (signOff || "").trim();
+  if (pinned) {
+    // One wording, and said twice on purpose. Roughly half the examples below
+    // close on the other one, and a few-shot example beats an instruction
+    // unless the instruction contradicts it explicitly.
+    lines.push(`- Close on its own final line with exactly "${pinned}". Nothing after it.`);
+    lines.push(`- Some examples below close on a different wording. Ignore that and use "${pinned}" every time.`);
+  } else if (always(style.signsOffRate) && style.signOffs.length) {
     // The wordings, not a description of them: "sign off as the team" produces
     // "The Team", which is not what this studio writes.
     lines.push(`- Close on its own final line with exactly one of: ${style.signOffs.map((value) => `"${value}"`).join(" or ")}. Nothing after it.`);

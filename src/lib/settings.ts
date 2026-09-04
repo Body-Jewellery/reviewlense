@@ -110,6 +110,19 @@ export type Settings = {
    * supplied here rather than derived. See cleanReviewPanelUrl.
    */
   reviewPanels: Record<string, string>;
+  /**
+   * The exact wording every drafted reply closes on.
+   *
+   * A preference, not a measurement, which is why it lives here rather than in
+   * the style measurement. The corpus is split almost evenly - 153 replies end
+   * "Team Tish" against 143 "Tish Team", plus one "Tish Lyon Team" and one
+   * "Tish Tam" typo - so there is no commonest wording to derive. Handing the
+   * model all four made it pick one at random.
+   *
+   * Empty means fall back to whatever the corpus uses most, which is what the
+   * measurement did before this existed.
+   */
+  replySignOff: string;
   updatedAt: string | null;
 };
 
@@ -142,6 +155,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // Supplied by the owner on 04 Sep 2026, one address-bar URL per branch, and
   // cleaned by the same function the Settings row uses. A seed, not a fact
   // about the data: editable and deletable per branch like everything else here.
+  // Chosen by the owner on 04 Sep 2026: always this wording, never "Team Tish".
+  replySignOff: "Tish Team",
   reviewPanels: {
     "Oxford Street": "https://www.google.com/search?q=tish+lyon+oxford+street#mpd=~14265374027253885370/customers/reviews",
     "Liverpool": "https://www.google.com/search?q=tish+lyon+liverpool+reviews#mpd=~987164437302004449/customers/reviews",
@@ -211,6 +226,11 @@ export function readSettings(): Settings {
       // file written before the field existed falls back to the seed. Every
       // stored value is re-cleaned on read, so a hand-edited file cannot smuggle
       // a non-Google URL into a link other members click.
+      // A stored empty string is a real choice - "go back to measuring it" - so
+      // this checks the type rather than the truthiness, the way topics does.
+      replySignOff: typeof parsed.replySignOff === "string"
+        ? parsed.replySignOff.replace(/[\r\n]+/g, " ").trim().slice(0, 40)
+        : DEFAULT_SETTINGS.replySignOff,
       reviewPanels: parsed.reviewPanels && typeof parsed.reviewPanels === "object" && !Array.isArray(parsed.reviewPanels)
         ? Object.fromEntries(
             Object.entries(parsed.reviewPanels)

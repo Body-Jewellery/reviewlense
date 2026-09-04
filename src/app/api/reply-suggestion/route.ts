@@ -3,6 +3,7 @@ import { appUser } from "@/lib/app-auth";
 import { readWorkspace } from "@/lib/store";
 import { readRoster, matchArtists } from "@/lib/artists";
 import { replyStyle, styleBrief } from "@/lib/reply-style";
+import { readSettings } from "@/lib/settings";
 
 /**
  * Drafts a reply to one review, in the studio's own voice.
@@ -45,6 +46,9 @@ export async function POST(request: Request) {
     );
   }
 
+  // The sign-off is the owner's choice, not something measured: the corpus is
+  // split 153 to 143 between two wordings, so there is nothing to derive.
+  const settings = readSettings();
   // The roster decides who counts as a piercer, so the draft can thank the
   // right person by name instead of guessing from the text.
   const roster = readRoster();
@@ -66,7 +70,7 @@ export async function POST(request: Request) {
     "You draft replies to Google reviews on behalf of Tish Lyon, a piercing and jewellery studio with five branches in the UK.",
     "You are writing as the studio, for the reviewer and for everyone who reads the review later.",
     "",
-    styleBrief(style),
+    styleBrief(style, settings.replySignOff),
     "",
     "Rules that hold regardless of style:",
     "- British English.",
