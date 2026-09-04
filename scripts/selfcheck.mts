@@ -1356,23 +1356,35 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(empty.sampleSize, 0, "nothing measured");
   assert.equal(empty.medianWords, null, "length unknown, not zero");
   assert.equal(empty.emojiRate, null, "emoji use unknown, not zero");
+  assert.equal(empty.thanksEarlyRate, null, "and so is how they open");
+  assert.deepEqual(empty.signOffs, [], "no sign-off to copy");
+  assert.deepEqual(empty.contactAddresses, [], "and no address to hand out");
   assert.deepEqual(empty.examples, [], "and no examples to copy");
   assert.match(styleBrief(empty), /No previous replies/, "the brief says so plainly");
 
   const corpus = [
-    replied("s1", 5, "Jane Wright", "Hannah was brilliant", "Thank you Jane! Hannah will be delighted.\nThe Tish Lyon team"),
-    replied("s2", 5, "Amber Hemphill", "Izzy was so kind", "Thanks Amber! We will pass this to Izzy.\nThe Tish Lyon team"),
-    replied("s3", 1, "Noha D", "Long wait and rude staff", "Thank you for telling us, Noha. That is not our standard - please email us so we can look into it.\nThe Tish Lyon team"),
+    replied("s1", 5, "Jane Wright", "Hannah was brilliant", "Hi Jane,\n\nThank you for the lovely review! Hannah will be delighted.\n\nTish Team"),
+    replied("s2", 5, "Amber Hemphill", "Izzy was so kind", "Hi Amber,\n\nThanks for the kind words! We will pass them to Izzy.\n\nTish Team"),
+    replied("s3", 1, "Noha D", "Long wait and rude staff", "Hi Noha,\n\nThank you for telling us. That is not our standard - please email support@tishlyon.com so we can look into it.\n\nTish Team"),
   ];
   // artists is derived on read, so supply it the way the route does.
   const withArtists = corpus.map((r, i) => ({ ...r, artists: i === 0 ? ["Hannah"] : i === 1 ? ["Izzy"] : [] }));
 
   const style = replyStyle(withArtists);
   assert.equal(style.sampleSize, 3, "counts only replied reviews");
-  assert.equal(style.opensWithThanksRate, 1, "all three open with thanks");
+  // Thanks is measured AFTER the greeting line. Anchored at the very start it
+  // scored 0% against the real corpus, where the greeting is always its own
+  // line, and the brief then told the model not to thank the reviewer at all.
+  assert.equal(style.thanksEarlyRate, 1, "thanks is found past the greeting");
+  assert.equal(style.greetsOnOwnLineRate, 1, "the greeting is its own line");
   assert.equal(style.namesReviewerRate, 1, "all three use the first name");
   assert.equal(style.signsOffRate, 1, "all three sign off as the team");
+  assert.deepEqual(style.signOffs, ["Tish Team"], "and the literal wording is handed over, not described");
   assert.equal(style.emojiRate, 0, "none use emoji");
+  assert.equal(style.medianParagraphs, 3, "greeting, body, sign-off");
+  // The address the studio gives out is extracted, never invented - and the
+  // trailing full stop of the sentence is not part of it.
+  assert.deepEqual(style.contactAddresses, ["support@tishlyon.com"], "one address, no trailing stop");
   // Only the two reviews that name a piercer can answer this, and both do, so
   // the rate is 1 - not 0.67, which is what counting the 1-star would give.
   assert.equal(style.namesArtistRate, 1, "the unnamed review is excluded, not failed");
@@ -1384,8 +1396,10 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(forFiveStar.examples[0].rating, 5, "and the other way for five");
 
   const brief = styleBrief(style);
-  assert.match(brief, /open by thanking/, "a rate of 1 becomes an instruction");
-  assert.match(brief, /never use emoji/, "a rate of 0 becomes the opposite one");
+  assert.match(brief, /Thank them for the review in the first sentence/, "a rate of 1 becomes an instruction");
+  assert.match(brief, /[Nn]ever use emoji/, "a rate of 0 becomes the opposite one");
+  assert.match(brief, /"Tish Team"/, "the sign-off is quoted verbatim");
+  assert.match(brief, /support@tishlyon\.com/, "and so is the address");
   assert.doesNotMatch(brief, /undefined|null|NaN/, "and nothing leaks a missing measurement");
 }
 

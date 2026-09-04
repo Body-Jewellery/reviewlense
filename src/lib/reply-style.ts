@@ -8,9 +8,19 @@ import type { StoredReview } from "./store";
  * than described by hand. Everything here is counted from the corpus; nothing
  * is asserted about how the studio "should" write.
  *
- * With no replies stored the sample size is 0 and every rate is null. The
- * caller is expected to say so rather than quietly invent a voice - see the
- * route, which puts the sample size in its response.
+ * Calibrated against 303 real replies. Three things that first pass got wrong,
+ * kept here as the reason the measurements are shaped the way they are:
+ *
+ * - Thanks was tested at the very start of the reply and scored 0%, because the
+ *   greeting is always its own line. Measured after the greeting it is 97%. The
+ *   brief would otherwise have told the model NOT to thank the reviewer.
+ * - The sign-off was tested against one wording and scored 48%. The studio
+ *   actually uses two, "Team Tish" and "Tish Team", near enough half each - so
+ *   the real rate is 98% and the exact wordings have to be handed over rather
+ *   than described, or the model invents "The Team".
+ * - Nothing extracted the support address the studio gives unhappy reviewers.
+ *   A model asked to "invite them to continue privately" with no address will
+ *   either omit it or make one up.
  */
 
 export type ReplyExample = { rating: number; review: string; reply: string };
@@ -22,15 +32,23 @@ export type ReplyStyle = {
   examples: ReplyExample[];
   /** Null rather than 0 when there is nothing to measure - an unknown is not a zero. */
   medianWords: number | null;
-  opensWithThanksRate: number | null;
+  medianParagraphs: number | null;
+  greetsOnOwnLineRate: number | null;
+  thanksEarlyRate: number | null;
   namesReviewerRate: number | null;
   namesArtistRate: number | null;
+  namesStudioRate: number | null;
   emojiRate: number | null;
   exclamationRate: number | null;
   signsOffRate: number | null;
+  /** The literal sign-offs in use, commonest first, so the model copies rather than invents. */
+  signOffs: string[];
+  /** Addresses the studio itself gives out, commonest first. Never invented. */
+  contactAddresses: string[];
 };
 
 const countWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
+const countParagraphs = (text: string) => text.trim().split(/\n\s*\n/).filter((part) => part.trim()).length;
 
 const median = (values: number[]) => {
   if (!values.length) return null;
@@ -60,12 +78,36 @@ const mentions = (haystack: string, needle: string) =>
 
 /** Emoji, not any non-ASCII: a curly apostrophe is not an emoji. */
 const EMOJI = /\p{Extended_Pictographic}/u;
-/** A closing line that names the business or the team, on its own last line. */
-const SIGN_OFF = /\n[^\n]{0,60}(team|tish lyon|tl)[!.]?\s*$/i;
+const GREETING_LINE = /^(hi|hello|hey|good morning|good afternoon)\b[^\n]{0,40}\n/i;
+const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
+
+/** The last non-blank line, which is where a sign-off lives if there is one. */
+const lastLine = (reply: string) => {
+  const lines = reply.trim().split(/\n/).map((line) => line.trim()).filter(Boolean);
+  return lines[lines.length - 1] || "";
+};
+
+/**
+ * A sign-off is a short closing line, not a sentence.
+ *
+ * Length-capped and comma-free so "Tish Team" counts and "We hope to see you
+ * again soon, and thank you for choosing us" does not.
+ */
+const isSignOff = (line: string) => line.length <= 28 && !/[,.?]$/.test(line) && /\b(team|tish)\b/i.test(line);
+
+/** Commonest first, so the caller can offer the studio's own wordings. */
+function tally(values: string[], limit: number) {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) || 0) + 1);
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([value]) => value);
+}
 
 export function replyStyle(reviews: StoredReview[], forRating?: number, limit = 6): ReplyStyle {
   const replied = reviews.filter((review) => review.replyText && review.replyText.trim());
-  const texts = replied.map((review) => review.replyText as string);
+  const texts = replied.map((review) => (review.replyText as string).trim());
 
   // Examples are picked by how close their rating is to the one being drafted,
   // because a reply to one star and a reply to five are different documents.
@@ -77,6 +119,8 @@ export function replyStyle(reviews: StoredReview[], forRating?: number, limit = 
     return (b.replyText || "").length - (a.replyText || "").length;
   });
 
+  const signOffLines = texts.map(lastLine).filter(isSignOff);
+
   return {
     sampleSize: replied.length,
     examples: ranked.slice(0, limit).map((review) => ({
@@ -85,7 +129,14 @@ export function replyStyle(reviews: StoredReview[], forRating?: number, limit = 
       reply: review.replyText as string,
     })),
     medianWords: median(texts.map(countWords)),
-    opensWithThanksRate: shareOf(texts, (reply) => /^\s*(thank|thanks|thankyou)/i.test(reply)),
+    medianParagraphs: median(texts.map(countParagraphs)),
+    greetsOnOwnLineRate: shareOf(texts, (reply) => GREETING_LINE.test(reply)),
+    // After the greeting line, not from the very start. See the note at the top.
+    thanksEarlyRate: shareOf(texts, (reply) => {
+      const body = reply.replace(GREETING_LINE, "");
+      const opening = body.split(/(?<=[.!?])\s/).slice(0, 2).join(" ");
+      return /\b(thank|thanks)\b/i.test(opening);
+    }),
     namesReviewerRate: shareOf(replied, (review) => {
       const first = review.author.trim().split(/\s+/)[0] || "";
       return first.length > 2 && mentions(review.replyText as string, first);
@@ -96,9 +147,17 @@ export function replyStyle(reviews: StoredReview[], forRating?: number, limit = 
       replied.filter((review) => (review.artists || []).length > 0),
       (review) => (review.artists || []).some((name) => mentions(review.replyText as string, name)),
     ),
+    namesStudioRate: shareOf(texts, (reply) => /our .{0,24}(studio|centre|store)/i.test(reply)),
     emojiRate: shareOf(texts, (reply) => EMOJI.test(reply)),
     exclamationRate: shareOf(texts, (reply) => reply.includes("!")),
-    signsOffRate: shareOf(texts, (reply) => SIGN_OFF.test(reply)),
+    signsOffRate: shareOf(texts, (reply) => isSignOff(lastLine(reply))),
+    signOffs: tally(signOffLines, 3),
+    // Trailing sentence punctuation is part of the sentence, not the address:
+    // without this strip, "support@tishlyon.com." tallies as a second address.
+    contactAddresses: tally(
+      texts.flatMap((reply) => (reply.match(EMAIL) || []).map((address) => address.replace(/[.,;:]+$/, "").toLowerCase())),
+      2,
+    ),
   };
 }
 
@@ -117,25 +176,40 @@ export function styleBrief(style: ReplyStyle): string {
     ].join(" ");
   }
 
-  const lines: string[] = [
-    `Measured from ${style.sampleSize} real ${style.sampleSize === 1 ? "reply" : "replies"} by this studio:`,
-  ];
-  if (style.medianWords !== null) lines.push(`- Typical length is about ${style.medianWords} words. Stay close to it.`);
-
   const always = (value: number | null) => value !== null && value >= 0.7;
   const never = (value: number | null) => value !== null && value <= 0.2;
 
-  if (always(style.opensWithThanksRate)) lines.push("- They almost always open by thanking the reviewer.");
-  if (never(style.opensWithThanksRate)) lines.push("- They do not open by thanking the reviewer.");
-  if (always(style.namesReviewerRate)) lines.push("- They address the reviewer by first name.");
-  if (never(style.namesReviewerRate)) lines.push("- They do not use the reviewer's name.");
-  if (always(style.namesArtistRate)) lines.push("- When a piercer is named in the review, they name them back.");
-  if (never(style.namesArtistRate)) lines.push("- They do not name the piercer, even when the review does.");
-  if (always(style.emojiRate)) lines.push("- They use emoji.");
-  if (never(style.emojiRate)) lines.push("- They never use emoji.");
-  if (never(style.exclamationRate)) lines.push("- They avoid exclamation marks.");
-  if (always(style.signsOffRate)) lines.push("- They close with a short sign-off naming the team or studio.");
-  if (never(style.signsOffRate)) lines.push("- They do not add a sign-off line.");
+  const lines: string[] = [
+    `Measured from ${style.sampleSize} real ${style.sampleSize === 1 ? "reply" : "replies"} by this studio:`,
+  ];
+
+  if (style.medianWords !== null) lines.push(`- Length: about ${style.medianWords} words. Stay close to it.`);
+  if (style.medianParagraphs !== null && style.medianParagraphs > 1) {
+    lines.push(`- Shape: about ${style.medianParagraphs} short paragraphs, one blank line between each. Not one block.`);
+  }
+  if (always(style.greetsOnOwnLineRate)) {
+    lines.push('- Open with a greeting on its own line, then a blank line: "Hi <first name>," or "Hello," when there is no usable name.');
+  }
+  if (always(style.thanksEarlyRate)) lines.push("- Thank them for the review in the first sentence after the greeting.");
+  if (always(style.namesReviewerRate)) lines.push("- Use the reviewer's first name in the greeting.");
+  if (never(style.namesReviewerRate)) lines.push("- Do not use the reviewer's name.");
+  if (always(style.namesArtistRate)) lines.push("- When the review names a piercer, name them back and say their words will be passed on.");
+  if (never(style.namesArtistRate)) lines.push("- Do not name the piercer, even when the review does.");
+  if (always(style.namesStudioRate)) lines.push("- Refer to the branch as 'our <branch> studio'.");
+  if (always(style.exclamationRate)) lines.push("- Exclamation marks are normal here. Warm, not restrained.");
+  if (never(style.exclamationRate)) lines.push("- Avoid exclamation marks.");
+  if (always(style.emojiRate)) lines.push("- Use emoji.");
+  if (never(style.emojiRate)) lines.push("- Never use emoji.");
+  if (always(style.signsOffRate) && style.signOffs.length) {
+    // The wordings, not a description of them: "sign off as the team" produces
+    // "The Team", which is not what this studio writes.
+    lines.push(`- Close on its own final line with exactly one of: ${style.signOffs.map((value) => `"${value}"`).join(" or ")}. Nothing after it.`);
+  } else if (never(style.signsOffRate)) {
+    lines.push("- Do not add a sign-off line.");
+  }
+  if (style.contactAddresses.length) {
+    lines.push(`- The only contact address you may give is ${style.contactAddresses[0]}, and only on a complaint. Never invent another.`);
+  }
 
   lines.push("Copy the register and rhythm of the examples. Do not copy their sentences.");
   return lines.join("\n");
