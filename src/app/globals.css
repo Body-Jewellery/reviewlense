@@ -427,6 +427,28 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .dark-mode .reply-panel small { color: #9dab9f; }
 .dark-mode .reply-panel-actions button { background: #5a3932; color: #ffd0c3; }
 
+/* Reply state: Replied | All reviews | Needs reply. Built like .window-picker
+   because it is the same kind of control, and a second visual language for a
+   segmented choice would read as a different kind of thing. */
+.reply-picker { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; padding: 2px; gap: 2px; margin: 20px 0 0; }
+.reply-option {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: transparent; border: 0; color: #7d8a82;
+  font: 500 9px 'DM Mono', monospace; padding: 5px 9px; border-radius: 5px;
+  cursor: pointer; transition: background .15s, color .15s;
+}
+.reply-option:hover { background: #e9eee8; color: var(--ink); }
+.reply-option.active { background: var(--ink); color: var(--paper); font-weight: 700; }
+.reply-option:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
+/* The count travels with its own side, so pressing a side shows exactly it. */
+.reply-option-count { opacity: .65; font-variant-numeric: tabular-nums; }
+.reply-option.active .reply-option-count { opacity: .8; }
+
+.dark-mode .reply-picker { border-color: #3a4a42; }
+.dark-mode .reply-option { color: #a1ada5; }
+.dark-mode .reply-option:hover { background: #2f3e37; color: var(--ink); }
+.dark-mode .reply-option.active { background: #edf1eb; color: #161d1b; }
+
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }
@@ -455,6 +477,10 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
   /* An inline anchor ignores min-height, so give it a box first. */
   .google-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
   .reply-button, .reply-panel-actions button { min-height: 44px; }
+  /* Three segments do not fit one phone row at 9px with counts, so the control
+     scrolls rather than wrapping into a ragged two-and-one. */
+  .reply-picker { max-width: 100%; overflow-x: auto; }
+  .reply-option { min-height: 44px; flex-shrink: 0; }
   /* Button and link side by side would each be under half a phone's width, so
      the pair wraps to its own row rather than squeezing the topic chips out. */
   .review-bottom { flex-wrap: wrap; gap: 8px; }

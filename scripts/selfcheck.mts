@@ -1403,4 +1403,36 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.doesNotMatch(brief, /undefined|null|NaN/, "and nothing leaks a missing measurement");
 }
 
+// --- the reply filter stays out of the studio-level insights ------------------
+// matchesCriteria lives inside the component and cannot be imported, so this is
+// a source check like the sync-exit one. It exists because adding replyState to
+// the shared predicate silently coupled two panels that had deliberately opted
+// out of every other feed filter: the sentiment donut and the topic bars pass
+// filter/topic/artist/rating and their own window precisely so the feed's view
+// cannot move them, and they could not opt out of a field that did not exist.
+{
+  const dashboard = fs.readFileSync(new URL("../src/components/dashboard.tsx", import.meta.url), "utf8");
+
+  // Every call that nulls out the feed's filters must also null out this one.
+  const decoupled = [...dashboard.matchAll(/matchesCriteria\(review, \{[^}]*artist: "",[^}]*\}/g)].map((m) => m[0]);
+  assert.ok(decoupled.length >= 2, `expected the decoupled insight panels, found ${decoupled.length}`);
+  for (const call of decoupled) {
+    assert.match(call, /replyState: "all"/, `an insight panel inherits the reply filter: ${call.slice(0, 90)}`);
+  }
+
+  // The feed's own list must NOT opt out, or the toggle would do nothing.
+  assert.match(dashboard, /const reviewSource = useMemo\(\(\) => dataReviews\.filter\(\(review\) => matchesCriteria\(review, \{\}\)\)/,
+    "the feed list inherits every active filter, the reply state included");
+
+  // Each side of the control counts with its own state, so the number on a side
+  // is exactly what pressing that side shows.
+  for (const state of ["replied", "all", "needs"]) {
+    assert.ok(dashboard.includes(`replyState: "${state}" }`), `the ${state} side counts itself`);
+  }
+
+  // Ordered left-to-right as the control reads: answered, everything, outstanding.
+  const order = [...dashboard.matchAll(/value: "(replied|all|needs)"/g)].map((m) => m[1]);
+  assert.deepEqual(order.slice(0, 3), ["replied", "all", "needs"], "left is replied, middle is all, right is needs");
+}
+
 console.log("selfcheck OK");
