@@ -15,25 +15,64 @@
  * - `business.google.com/reviews`  302 to sign-in with `service=lbc`. This is
  *   the surface Google documents at support.google.com/business/answer/3474050
  *   ("Read reviews", then the Reply icon). Not scoped to a branch.
- * - `google.com/search?q=<business> <branch>`  200, and for a verified owner
- *   this renders the profile panel with "Reply to reviews" and All / Replied /
- *   Unreplied tabs. Scoped to the branch, which is one fewer step.
- *
- * The search URL is used because it lands on the right studio. The documented
- * dashboard is the fallback for when a search does not resolve to the profile.
+ * - `google.com/search?q=...#lrd=0x0:<cid>,1,,,`  opens the PUBLIC reviews
+ *   overlay for the branch. Verified in a browser. Not the owner one.
+ * - `google.com/search?q=...#mpd=~<id>/customers/reviews`  the owner's own
+ *   reviews panel, with "Reply to reviews" and All / Replied / Unreplied.
+ *   Copied from the owner's address bar with that panel open. The `<id>` is
+ *   NOT the Maps feature id - Oxford Street's cid converts to
+ *   10565990628839179907 and its panel id is 14265374027253885370 - so it
+ *   cannot be derived from anything the actor returns. It has to be supplied
+ *   per branch, which is what the Settings row is for.
  */
 
 /** Google's own documented reviews screen. Every branch, not one. */
 export const GOOGLE_BUSINESS_REVIEWS = "https://business.google.com/reviews";
 
 /**
- * The owner's reply surface for one branch.
+ * The owner's reviews panel URL, as Google puts it in the address bar, with the
+ * tracking parameters stripped. Returns "" for anything that is not that.
  *
- * A plain Google search for the business and branch, which is what renders the
- * panel with "Reply to reviews" for a signed-in verified owner. Falls back to
- * the business name alone when the branch is the all-studios pseudo-value.
+ * The owner pastes a URL into Settings and other members click the result, so
+ * this is a trust boundary: only `www.google.com/search` with exactly the
+ * `#mpd=~<digits>/customers/reviews` fragment survives, and only `q` is kept
+ * from the query string. Everything else Chrome appends - rlz, oq, gs_lcrp,
+ * sxsrf, ei, ved and the rest - is dropped, because it is session noise and
+ * because it would put one person's browser fingerprint in a shared link.
  */
-export function ownerReplyUrl(business: string | undefined, studio?: string): string {
+export function cleanReviewPanelUrl(pasted: string): string {
+  let url: URL;
+  try {
+    url = new URL(pasted.trim());
+  } catch {
+    return "";
+  }
+  if (url.protocol !== "https:" || url.hostname !== "www.google.com" || url.pathname !== "/search") return "";
+  const fragment = /^#mpd=~(\d{6,25})\/customers\/reviews$/.exec(url.hash);
+  if (!fragment) return "";
+  const q = url.searchParams.get("q");
+  if (!q || !q.trim()) return "";
+  const clean = new URL("https://www.google.com/search");
+  clean.searchParams.set("q", q.trim());
+  return `${clean.toString()}#mpd=~${fragment[1]}/customers/reviews`;
+}
+
+/** The panel id out of a stored panel URL, or "" - shown beside the field so a wrong paste is visible. */
+export function reviewPanelId(panelUrl?: string): string {
+  const match = /#mpd=~(\d+)\/customers\/reviews$/.exec(panelUrl || "");
+  return match ? match[1] : "";
+}
+
+/**
+ * Where "Reply on Google" goes for one branch.
+ *
+ * The stored owner panel when the owner has supplied one; otherwise a plain
+ * Google search for the business and branch, which for a signed-in verified
+ * owner shows the profile card whose "All Google reviews" opens the same panel
+ * by hand - one click further than the direct link, but never a dead end.
+ */
+export function ownerReplyUrl(business: string | undefined, studio?: string, panelUrl?: string): string {
+  if (panelUrl && cleanReviewPanelUrl(panelUrl)) return panelUrl;
   const parts = [business || "Tish Lyon"];
   if (studio && studio !== "All studios") parts.push(studio);
   return `https://www.google.com/search?q=${encodeURIComponent(parts.join(" "))}`;

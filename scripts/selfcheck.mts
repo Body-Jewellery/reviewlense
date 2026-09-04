@@ -16,7 +16,7 @@ import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, 
 import { DEFAULT_SETTINGS, FILTERS, readSettings } from "../src/lib/settings";
 import { deriveReviews } from "../src/lib/derive";
 import { replyStyle, styleBrief } from "../src/lib/reply-style";
-import { GOOGLE_BUSINESS_REVIEWS, ownerReplyUrl, placeIdFrom } from "../src/lib/google-links";
+import { GOOGLE_BUSINESS_REVIEWS, cleanReviewPanelUrl, ownerReplyUrl, placeIdFrom, reviewPanelId } from "../src/lib/google-links";
 import { monthCost, monthlyBudget } from "../src/lib/sync-budget";
 import { dayKeyFor } from "../src/lib/time";
 
@@ -1467,6 +1467,53 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(placeIdFrom(maps), "ChIJk12yPTwbdkgRg8YQ9H7woZI", "the place id is recovered");
   assert.equal(placeIdFrom(undefined), "", "and absent input gives an empty string, not a crash");
   assert.equal(placeIdFrom("https://www.google.com/maps/place/x"), "", "so does a URL without one");
+}
+
+// --- the owner's reviews panel link is cleaned, not trusted --------------------
+// The owner pastes an address-bar URL and every other member clicks the result,
+// so this is a trust boundary. Only Google's search page with exactly the
+// #mpd=~<id>/customers/reviews fragment survives, and only q is kept.
+{
+  const pasted = "https://www.google.com/search?q=tish+lyon+oxford+street&rlz=1C1GCEA_en-GBGB1196GB1197&oq=&gs_lcrp=EgZjaHJvbWUqBggAEEUYOzIGCAAQRRg7&sourceid=chrome&source=chrome.ob&ie=UTF-8#mpd=~14265374027253885370/customers/reviews";
+  const clean = cleanReviewPanelUrl(pasted);
+  assert.equal(clean, "https://www.google.com/search?q=tish+lyon+oxford+street#mpd=~14265374027253885370/customers/reviews",
+    "tracking parameters stripped, q and the fragment kept");
+  assert.equal(reviewPanelId(clean), "14265374027253885370", "the panel id reads back out");
+
+  // Everything that must be refused. Each is a way the link could be turned into
+  // something other than the owner's own reviews panel.
+  const refused = {
+    "not google": "https://evil.example/search?q=x#mpd=~1234567/customers/reviews",
+    "http, not https": "http://www.google.com/search?q=x#mpd=~1234567/customers/reviews",
+    "maps, not search": "https://www.google.com/maps/search?q=x#mpd=~1234567/customers/reviews",
+    "no fragment": "https://www.google.com/search?q=x",
+    "wrong fragment": "https://www.google.com/search?q=x#lrd=0x0:0x92a1f07ef410c683,1,,,",
+    "fragment with a path payload": "https://www.google.com/search?q=x#mpd=~1234567/customers/reviews/../admin",
+    "non-numeric id": "https://www.google.com/search?q=x#mpd=~abc/customers/reviews",
+    "no query": "https://www.google.com/search#mpd=~1234567/customers/reviews",
+    "not a url": "open google and click reviews",
+    "empty": "",
+  };
+  for (const [why, value] of Object.entries(refused)) {
+    assert.equal(cleanReviewPanelUrl(value), "", `refused: ${why}`);
+  }
+
+  // The button prefers the stored panel and falls back to a search without one.
+  const withPanel = ownerReplyUrl("Tish Lyon", "Oxford Street", clean);
+  assert.equal(withPanel, clean, "a saved panel wins");
+  const without = ownerReplyUrl("Tish Lyon", "Oxford Street", "");
+  assert.ok(without.startsWith("https://www.google.com/search?q=") && !without.includes("#mpd"), "no panel means the plain search");
+  // A stored value that would not survive cleaning is ignored, not clicked.
+  assert.equal(ownerReplyUrl("Tish Lyon", "Oxford Street", "https://evil.example/#mpd=~1/customers/reviews"), without,
+    "a bad stored value falls back rather than being used");
+
+  // The seed ships the owner's five and every one of them is already clean.
+  const seeded = readSettings().reviewPanels;
+  assert.equal(Object.keys(seeded).length, 5, "five branches seeded");
+  for (const [studio, url] of Object.entries(seeded)) {
+    assert.equal(cleanReviewPanelUrl(url), url, `${studio}: the seed is stored in cleaned form`);
+    assert.ok(reviewPanelId(url).length >= 15, `${studio}: carries a panel id`);
+  }
 }
 
 console.log("selfcheck OK");

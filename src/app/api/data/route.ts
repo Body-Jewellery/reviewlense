@@ -43,5 +43,7 @@ export async function GET() {
     // what the owner chose rather than what one browser remembered.
     view: settings.view,
     overriddenIds: Object.keys(settings.overrides),
+    // Where "Reply on Google" goes, per branch. Owner-supplied, see settings.ts.
+    reviewPanels: settings.reviewPanels,
   });
 }

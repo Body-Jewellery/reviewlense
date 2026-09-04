@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeJson } from "./store";
+import { cleanReviewPanelUrl } from "./google-links";
 
 /**
  * Workspace settings the owner controls, kept on the volume beside artists.json.
@@ -99,6 +100,16 @@ export type Settings = {
    * atomic file write; needs per-key writes if that stops being true.
    */
   rewardShortlist: string[];
+  /**
+   * Per branch, the owner's Google reviews panel - the URL Google puts in the
+   * address bar when "All Google reviews" is opened while signed in as the
+   * business, with tracking parameters stripped. "Reply on Google" opens it.
+   *
+   * Keyed by branch name. The id in the fragment is Google's Business Profile
+   * location id, which nothing the actor returns can be turned into, so it is
+   * supplied here rather than derived. See cleanReviewPanelUrl.
+   */
+  reviewPanels: Record<string, string>;
   updatedAt: string | null;
 };
 
@@ -128,6 +139,16 @@ export const DEFAULT_SETTINGS: Settings = {
   view: { defaultFilter: "All reviews", defaultWindowDays: 60 },
   overrides: {},
   rewardShortlist: [],
+  // Supplied by the owner on 04 Sep 2026, one address-bar URL per branch, and
+  // cleaned by the same function the Settings row uses. A seed, not a fact
+  // about the data: editable and deletable per branch like everything else here.
+  reviewPanels: {
+    "Oxford Street": "https://www.google.com/search?q=tish+lyon+oxford+street#mpd=~14265374027253885370/customers/reviews",
+    "Liverpool": "https://www.google.com/search?q=tish+lyon+liverpool+reviews#mpd=~987164437302004449/customers/reviews",
+    "Trafford": "https://www.google.com/search?q=tish+lyon+trafford+centre+reviews#mpd=~11500655240131191667/customers/reviews",
+    "Bluewater": "https://www.google.com/search?q=tish+lyon+bluewater#mpd=~125564005710316940/customers/reviews",
+    "Edinburgh": "https://www.google.com/search?q=tish+lyon+edinburgh+reviews#mpd=~262438405673005558/customers/reviews",
+  },
   updatedAt: null,
 };
 
@@ -185,6 +206,18 @@ export function readSettings(): Settings {
       },
       overrides,
       rewardShortlist: cleanStrings(parsed.rewardShortlist),
+      // Same rule as topics: an object that is present survives even when it
+      // is empty, because the owner clearing every branch is a choice. Only a
+      // file written before the field existed falls back to the seed. Every
+      // stored value is re-cleaned on read, so a hand-edited file cannot smuggle
+      // a non-Google URL into a link other members click.
+      reviewPanels: parsed.reviewPanels && typeof parsed.reviewPanels === "object" && !Array.isArray(parsed.reviewPanels)
+        ? Object.fromEntries(
+            Object.entries(parsed.reviewPanels)
+              .map(([studio, url]) => [studio.trim(), cleanReviewPanelUrl(String(url))] as const)
+              .filter(([studio, url]) => studio && url),
+          )
+        : clone(DEFAULT_SETTINGS.reviewPanels),
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
     };
   } catch {

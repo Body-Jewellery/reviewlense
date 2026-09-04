@@ -47,6 +47,8 @@ export async function POST(request: Request) {
     view?: Partial<Settings["view"]>;
     reviewId?: string;
     sentimentValue?: string;
+    studio?: string;
+    url?: string;
   } | null;
 
   const action = body?.action;
@@ -119,6 +121,25 @@ export async function POST(request: Request) {
       if (value === "Positive" || value === "Neutral" || value === "Negative") settings.overrides[reviewId] = value;
       // Anything else clears it, so the rules take over again.
       else delete settings.overrides[reviewId];
+    } else if (action === "review-panel") {
+      // The owner pastes the address-bar URL for one branch's reviews panel.
+      // An empty URL clears that branch. Anything that is not the Google panel
+      // URL is refused rather than stored, because other members click it.
+      const studio = (body?.studio || "").trim();
+      if (!studio) throw new Error("Which branch?");
+      const pasted = (body?.url || "").trim();
+      if (!pasted) {
+        delete settings.reviewPanels[studio];
+      } else {
+        const { cleanReviewPanelUrl } = await import("@/lib/google-links");
+        const clean = cleanReviewPanelUrl(pasted);
+        if (!clean) {
+          throw new Error(
+            "That is not the reviews panel link. Open Google signed in as the business, search the studio, click \"All Google reviews\", then copy the address bar - it ends in /customers/reviews.",
+          );
+        }
+        settings.reviewPanels[studio] = clean;
+      }
     } else if (action === "reset-topics") {
       const { DEFAULT_SETTINGS } = await import("@/lib/settings");
       // structuredClone, not a shallow spread: the keywords arrays would

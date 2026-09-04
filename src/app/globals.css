@@ -464,6 +464,26 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .dark-mode .reply-go:hover, .dark-mode .reply-go:focus-visible { background: #6b453d; }
 .dark-mode .reply-panel small a { color: #ff9b82; }
 
+/* Settings: one reviews-panel link per branch. A label wrapping name, input
+   and Save, so the whole row is one object and the input's click target is
+   the row. Built on the same input styling as the topic editor. */
+.settings-row.panel-links > div { flex: 1; min-width: 0; }
+.settings-row.panel-links small code { font: inherit; color: var(--ink); }
+.settings-row small b { display: inline; font-size: inherit; font-weight: 600; color: var(--ink); }
+.panel-list { display: grid; gap: 8px; margin-top: 12px; }
+.panel-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; }
+.panel-field > span { grid-column: 1 / -1; font-size: 12px; font-weight: 600; display: flex; align-items: baseline; gap: 8px; }
+.panel-field > span small { font: 10px 'DM Mono', monospace; color: #8b968f; font-weight: 400; overflow-wrap: anywhere; }
+.panel-field input {
+  min-width: 0; width: 100%;
+  border: 1px solid var(--line); border-radius: 5px; background: white; color: var(--ink);
+  padding: 8px 10px; font: 11px 'DM Mono', monospace;
+}
+.panel-field input:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
+.panel-field button:disabled { opacity: .45; }
+.dark-mode .panel-field input { background: #17211d; color: #edf1eb; border-color: #405149; }
+.dark-mode .panel-field > span small { color: #9dab9f; }
+
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }
@@ -492,6 +512,7 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
   /* An inline anchor ignores min-height, so give it a box first. */
   .google-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
   .reply-button, .reply-panel-actions button, .reply-go { min-height: 44px; }
+  .panel-field input, .panel-field button { min-height: 44px; }
   /* Copy, Reply on Google and Read the review do not fit one phone row. */
   .reply-panel-actions { flex-wrap: wrap; }
   /* Three segments do not fit one phone row at 9px with counts, so the control
