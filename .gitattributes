@@ -1,0 +1,16 @@
+# Git had no line-ending policy here and the tree was mixed - 42 LF files
+# against 9 CRLF. Any tool that read a CRLF file and wrote it back turned a
+# small edit into a whole-file diff; that happened twice on 04 Sep 2026, once
+# to src/lib/store.ts in 9b7e802 and once to docs/PROMPT-HISTORY.md.
+#
+# text=auto lets Git decide what is text; eol=lf pins the checkout to LF on
+# every platform, including this Windows one. The normalising commit that
+# follows is the only place those 9 files change wholesale.
+* text=auto eol=lf
+
+# Binary, so Git must never touch the bytes.
+*.png binary
+*.jpg binary
+*.pdf binary
+*.docx binary
+*.ico binary
