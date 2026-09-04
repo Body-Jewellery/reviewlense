@@ -1556,4 +1556,62 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.ok(!/[\r\n]/.test(readSettings().replySignOff), "and it is a single line - it becomes one prompt line");
 }
 
+// --- the paste-and-render boundary, four fixes that each had a real failure ----
+// Every case here was reproduced before it was fixed, not imagined.
+{
+  // 1. placeIdFrom threw URIError on a malformed %-escape. It is read from
+  // stored data, and readWorkspace's catch returns an EMPTY workspace, which
+  // persist() would then merge into and write back - so one bad character in
+  // one stored URL could have emptied the corpus.
+  assert.equal(
+    placeIdFrom("https://www.google.com/maps/search/?query=X&query_place_id=%E0%A4%A"),
+    "",
+    "a malformed escape returns empty instead of throwing",
+  );
+  assert.equal(placeIdFrom("https://www.google.com/maps/search/?query_place_id=ChIJ%2Dabc"), "ChIJ-abc", "a valid escape still decodes");
+  assert.equal(placeIdFrom(undefined), "", "and absent input is still empty");
+
+  // 2. ownerReplyUrl returned its argument verbatim. Reproduced: userinfo, a
+  // non-443 port and a mixed-case host all came back unchanged into a link
+  // other signed-in members click.
+  const panel = "https://www.google.com/search?q=tish+lyon+oxford+street#mpd=~14265374027253885370/customers/reviews";
+  assert.equal(ownerReplyUrl("Tish Lyon", "Oxford Street", panel), panel, "an already-clean panel URL is unchanged");
+  for (const hostile of [
+    "https://user:pass@www.google.com/search?q=a#mpd=~1234567890/customers/reviews",
+    "https://www.google.com:8443/search?q=a#mpd=~1234567890/customers/reviews",
+    "https://WWW.GOOGLE.COM/search?q=a#mpd=~1234567890/customers/reviews",
+  ]) {
+    const got = ownerReplyUrl("Tish Lyon", "Oxford Street", hostile);
+    assert.notEqual(got, hostile, `not returned verbatim: ${hostile.slice(0, 46)}`);
+    assert.ok(
+      got === cleanReviewPanelUrl(hostile) || got.startsWith("https://www.google.com/search?q="),
+      "either the cleaned value or the plain search fallback",
+    );
+  }
+  // Idempotence is what keeps this from changing a good value.
+  assert.equal(cleanReviewPanelUrl(cleanReviewPanelUrl(panel)), cleanReviewPanelUrl(panel), "cleaning twice matches cleaning once");
+
+  // 3. A whitespace-only place id passed the filter and reached a run that
+  // bills per review returned.
+  const priorPlaceIds = process.env.PLACE_IDS;
+  try {
+    process.env.PLACE_IDS = JSON.stringify({ Good: " ChIJgood ", Blank: "   ", Empty: "" });
+    const ids = branchPlaceIds();
+    assert.deepEqual(ids, [["Good", "ChIJgood"]], "trimmed, and blank ids dropped");
+  } finally {
+    // Restored: this file used to leave PLACE_IDS clobbered for later checks.
+    if (priorPlaceIds === undefined) delete process.env.PLACE_IDS;
+    else process.env.PLACE_IDS = priorPlaceIds;
+  }
+
+  // 4. GoogleLink rendered review.reviewUrl straight into an href. The guard
+  // lives in the component, so this asserts the source carries it - the same
+  // shape of check used for the sync exits.
+  const dash = fs.readFileSync(new URL("../src/components/dashboard.tsx", import.meta.url), "utf8");
+  const guard = dash.slice(dash.indexOf("function GoogleLink"), dash.indexOf("function GoogleLink") + 700);
+  assert.ok(guard.includes("google[.][a-z.]{2,6}"), "GoogleLink checks the scheme and host before rendering an href");
+  assert.doesNotMatch(dash, /const href = review\.reviewUrl \|\| review\.googleMapsUrl;/,
+    "and the unguarded version is gone");
+}
+
 console.log("selfcheck OK");

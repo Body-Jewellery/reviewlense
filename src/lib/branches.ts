@@ -39,7 +39,12 @@ export function branchPlaceIds(): Array<[string, string]> {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as Record<string, string>;
-    return Object.entries(parsed).filter(([branch, placeId]) => branch && placeId);
+    // Trimmed, and blanks dropped. Untrimmed ids reached the actor input, so a
+    // stray space made a run that bills per returned review ask Google for a
+    // place that cannot exist.
+    return Object.entries(parsed)
+      .map(([branch, placeId]) => [branch.trim(), String(placeId).trim()] as [string, string])
+      .filter(([branch, placeId]) => branch && placeId);
   } catch {
     return [];
   }

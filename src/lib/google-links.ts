@@ -72,7 +72,11 @@ export function reviewPanelId(panelUrl?: string): string {
  * by hand - one click further than the direct link, but never a dead end.
  */
 export function ownerReplyUrl(business: string | undefined, studio?: string, panelUrl?: string): string {
-  if (panelUrl && cleanReviewPanelUrl(panelUrl)) return panelUrl;
+  // The cleaned value, not the argument. Returning the argument passed
+  // userinfo, a non-443 port and a mixed-case host straight through to a link
+  // other members click; cleanReviewPanelUrl rebuilds from a literal origin.
+  const clean = panelUrl ? cleanReviewPanelUrl(panelUrl) : "";
+  if (clean) return clean;
   const parts = [business || "Tish Lyon"];
   if (studio && studio !== "All studios") parts.push(studio);
   return `https://www.google.com/search?q=${encodeURIComponent(parts.join(" "))}`;
@@ -86,5 +90,15 @@ export function ownerReplyUrl(business: string | undefined, studio?: string, pan
 export function placeIdFrom(googleMapsUrl?: string): string {
   if (!googleMapsUrl) return "";
   const match = /[?&]query_place_id=([^&#]+)/.exec(googleMapsUrl);
-  return match ? decodeURIComponent(match[1]) : "";
+  if (!match) return "";
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    // decodeURIComponent throws URIError on a malformed escape - verified with
+    // query_place_id=%E0%A4%A. This is read from stored data on a path that a
+    // workspace read will sit on, and readWorkspace's catch returns an EMPTY
+    // workspace, which persist() would then merge into and write back. One bad
+    // character in one URL must not be able to empty the corpus.
+    return "";
+  }
 }

@@ -344,7 +344,12 @@ function Stars({ rating }: { rating: number }) {
  * than an anchor that goes nowhere.
  */
 function GoogleLink({ review, label = "View on Google" }: { review: Review; label?: string }) {
-  const href = review.reviewUrl || review.googleMapsUrl;
+  // Both fields are written straight from the actor JSON, so neither is trusted
+  // here. React only blocks `javascript:` in an href - a data: URL or an
+  // attacker-hosted https: one would render and be clicked by every member.
+  const href = [review.reviewUrl, review.googleMapsUrl].find(
+    (candidate) => typeof candidate === "string" && /^https:[/][/](www[.])?google[.][a-z.]{2,6}[/]/.test(candidate),
+  );
   if (!href) return null;
   const exact = Boolean(review.reviewUrl);
   return (
