@@ -15,6 +15,7 @@ import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } fro
 import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, excerptAround, matchArtists, readRoster, studioBreakdown } from "../src/lib/artists";
 import { DEFAULT_SETTINGS, FILTERS, readSettings } from "../src/lib/settings";
 import { deriveReviews } from "../src/lib/derive";
+import { replyStyle, styleBrief } from "../src/lib/reply-style";
 import { monthCost, monthlyBudget } from "../src/lib/sync-budget";
 import { dayKeyFor } from "../src/lib/time";
 
@@ -1305,6 +1306,87 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
     /return \{ \.\.\.workspace, \.\.\.extra, reviews: deriveReviews\(workspace\.reviews\) \};/,
     "syncBody assigns reviews after both spreads",
   );
+}
+
+// --- owner replies are captured, and only when there is one --------------------
+{
+  const item = (extra: Record<string, unknown>) => ({
+    reviewId: "r-" + JSON.stringify(extra).length,
+    reviewerName: "Test Person",
+    text: "Lovely studio.",
+    stars: 5,
+    publishedAtDate: "2026-07-01T10:00:00.000Z",
+    placeId: OXFORD,
+    title: "Oxford Street",
+    ...extra,
+  });
+
+  const mapped = mapItems([["Oxford Street", OXFORD]], [
+    item({ responseFromOwnerText: "  Thanks so much, see you soon!  ", responseFromOwnerDate: "2026-07-02T09:00:00.000Z" }),
+    item({ responseFromOwnerText: null }),
+    item({ responseFromOwnerText: "   " }),
+    item({}),
+  ] as never);
+
+  const withReply = mapped.reviews.filter((review) => review.replyText !== undefined);
+  assert.equal(withReply.length, 1, "only the real reply is stored");
+  assert.equal(withReply[0].replyText, "Thanks so much, see you soon!", "and it is trimmed");
+  assert.equal(withReply[0].replyDate, "2026-07-02T09:00:00.000Z", "with its date");
+
+  // null, whitespace and absent all have to read as "not replied", because the
+  // UI decides between "View reply" and "Reply suggestion" on this field alone.
+  for (const review of mapped.reviews.filter((r) => r.replyText === undefined)) {
+    assert.equal("replyText" in review, false, "no empty replyText key is written");
+  }
+}
+
+// --- the house voice is measured, never assumed --------------------------------
+{
+  const replied = (id: string, rating: number, author: string, text: string, reply: string): StoredReview => ({
+    ...review(id, "2026-07-01T10:00:00.000Z", text),
+    rating,
+    author,
+    replyText: reply,
+  });
+
+  // An empty corpus must report unknowns as null, not as zero: "they never use
+  // emoji" and "we have no idea" are different claims, and styleBrief turns a
+  // rate of 0 into an instruction.
+  const empty = replyStyle([]);
+  assert.equal(empty.sampleSize, 0, "nothing measured");
+  assert.equal(empty.medianWords, null, "length unknown, not zero");
+  assert.equal(empty.emojiRate, null, "emoji use unknown, not zero");
+  assert.deepEqual(empty.examples, [], "and no examples to copy");
+  assert.match(styleBrief(empty), /No previous replies/, "the brief says so plainly");
+
+  const corpus = [
+    replied("s1", 5, "Jane Wright", "Hannah was brilliant", "Thank you Jane! Hannah will be delighted.\nThe Tish Lyon team"),
+    replied("s2", 5, "Amber Hemphill", "Izzy was so kind", "Thanks Amber! We will pass this to Izzy.\nThe Tish Lyon team"),
+    replied("s3", 1, "Noha D", "Long wait and rude staff", "Thank you for telling us, Noha. That is not our standard - please email us so we can look into it.\nThe Tish Lyon team"),
+  ];
+  // artists is derived on read, so supply it the way the route does.
+  const withArtists = corpus.map((r, i) => ({ ...r, artists: i === 0 ? ["Hannah"] : i === 1 ? ["Izzy"] : [] }));
+
+  const style = replyStyle(withArtists);
+  assert.equal(style.sampleSize, 3, "counts only replied reviews");
+  assert.equal(style.opensWithThanksRate, 1, "all three open with thanks");
+  assert.equal(style.namesReviewerRate, 1, "all three use the first name");
+  assert.equal(style.signsOffRate, 1, "all three sign off as the team");
+  assert.equal(style.emojiRate, 0, "none use emoji");
+  // Only the two reviews that name a piercer can answer this, and both do, so
+  // the rate is 1 - not 0.67, which is what counting the 1-star would give.
+  assert.equal(style.namesArtistRate, 1, "the unnamed review is excluded, not failed");
+
+  // A one-star draft should be shown one-star replies first.
+  const forOneStar = replyStyle(withArtists, 1, 1);
+  assert.equal(forOneStar.examples[0].rating, 1, "examples are picked closest in rating");
+  const forFiveStar = replyStyle(withArtists, 5, 1);
+  assert.equal(forFiveStar.examples[0].rating, 5, "and the other way for five");
+
+  const brief = styleBrief(style);
+  assert.match(brief, /open by thanking/, "a rate of 1 becomes an instruction");
+  assert.match(brief, /never use emoji/, "a rate of 0 becomes the opposite one");
+  assert.doesNotMatch(brief, /undefined|null|NaN/, "and nothing leaks a missing measurement");
 }
 
 console.log("selfcheck OK");

@@ -387,6 +387,46 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .dark-mode .google-link { color: #9dab9f; }
 .dark-mode .google-link:hover, .dark-mode .google-link:focus-visible { color: #ff9b82; background: #3d2a26; }
 
+/* Reply suggestion / View reply, grouped with the Google link so the pair
+   reads as one object in the right-hand slot of .review-bottom. */
+.review-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.reply-button {
+  background: transparent;
+  color: var(--coral);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 4px 8px;
+  font: 10px 'DM Mono', monospace;
+  white-space: nowrap;
+}
+.reply-button:hover:not(:disabled), .reply-button:focus-visible { background: #fff0eb; border-color: #f0d9d0; }
+.reply-button:disabled { color: #a4ada6; }
+/* An already-answered review is a statement of fact, not a call to action, so
+   it does not get the accent colour. */
+.reply-button.replied { color: #5f9870; }
+.reply-button.replied:hover, .reply-button.replied:focus-visible { background: #edf6ed; border-color: #cfe4d2; }
+
+.reply-panel { margin-top: 11px; padding: 12px 13px; border-radius: 6px; border: 1px solid var(--line); background: #fafbf9; }
+.reply-panel.draft { border-color: #f0d9d0; background: #fffaf8; }
+.reply-panel.replied { border-color: #cfe4d2; background: #f5faf5; }
+.reply-panel b { display: block; font: 10px 'DM Mono', monospace; letter-spacing: .4px; text-transform: uppercase; color: #7d8a83; }
+.reply-panel p { margin: 8px 0 0; font-size: 12px; line-height: 1.55; color: #46544e; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply-panel small { display: block; margin-top: 9px; color: #8b968f; font-size: 10px; line-height: 1.45; }
+.reply-panel-actions { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.reply-panel-actions button { background: #f5e7e2; color: #b45e4b; border-radius: 4px; padding: 6px 12px; font-size: 10px; font-weight: 700; }
+
+.dark-mode .reply-button:hover:not(:disabled), .dark-mode .reply-button:focus-visible { background: #3d2a26; border-color: #5a3932; }
+.dark-mode .reply-button.replied { color: #a9ddb2; }
+.dark-mode .reply-button.replied:hover, .dark-mode .reply-button.replied:focus-visible { background: #22332a; border-color: #3a5442; }
+.dark-mode .reply-button:disabled { color: #7f8a83; }
+.dark-mode .reply-panel { background: #1b2320; border-color: #2f3b35; }
+.dark-mode .reply-panel.draft { background: #2a201e; border-color: #58403a; }
+.dark-mode .reply-panel.replied { background: #1c2a21; border-color: #3a5442; }
+.dark-mode .reply-panel b { color: #a1ada5; }
+.dark-mode .reply-panel p { color: #dbe4dd; }
+.dark-mode .reply-panel small { color: #9dab9f; }
+.dark-mode .reply-panel-actions button { background: #5a3932; color: #ffd0c3; }
+
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }
@@ -414,6 +454,11 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
   .topic-delete, .window-option { min-height: 44px; min-width: 44px; }
   /* An inline anchor ignores min-height, so give it a box first. */
   .google-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
+  .reply-button, .reply-panel-actions button { min-height: 44px; }
+  /* Button and link side by side would each be under half a phone's width, so
+     the pair wraps to its own row rather than squeezing the topic chips out. */
+  .review-bottom { flex-wrap: wrap; gap: 8px; }
+  .review-actions { width: 100%; justify-content: flex-end; }
   .artists-row { padding: 10px; }
   .artists-row > div:first-child { flex-basis: 100%; }
   .artists-row button { min-height: 44px; flex: 1; min-width: 92px; }

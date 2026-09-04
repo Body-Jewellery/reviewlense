@@ -17,6 +17,18 @@ export type StoredReview = {
   reviewUrl?: string;
   /** Canonical artist names matched against the roster. Derived on read. */
   artists?: string[];
+  /**
+   * The studio's own public reply on Google, when there is one.
+   *
+   * Stored rather than derived: it is the reviewer-facing record of what was
+   * already said, and it is the only sample of the house voice there is - the
+   * reply suggestions are written to match these.
+   *
+   * Absent on every review fetched before this field existed, which reads the
+   * same as "not replied to". Only a refetch can tell those two apart.
+   */
+  replyText?: string;
+  replyDate?: string;
 };
 
 export type StoredLocation = { name: string; count: number; tone: string; business?: string; url?: string; averageRating?: number };

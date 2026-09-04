@@ -19,6 +19,10 @@ type ApifyItem = {
   url?: string;
   totalScore?: number;
   reviewsCount?: number;
+  // The owner's reply. Documented on the actor's page as these two names; both
+  // arrive null when nobody has replied.
+  responseFromOwnerText?: string;
+  responseFromOwnerDate?: string;
 };
 
 export type ApifyResult = {
@@ -188,6 +192,11 @@ export function mapItems(branches: Array<[string, string]>, items: ApifyItem[]):
       topics: topicsFor(text),
       googleMapsUrl: item.url || "",
       reviewUrl: item.reviewUrl || "",
+      // Omitted rather than stored empty, so "no reply" and "replied with
+      // nothing" cannot be confused downstream.
+      ...(item.responseFromOwnerText?.trim()
+        ? { replyText: item.responseFromOwnerText.trim(), replyDate: item.responseFromOwnerDate || "" }
+        : {}),
     });
   }
 
