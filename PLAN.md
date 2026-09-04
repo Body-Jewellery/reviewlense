@@ -147,12 +147,30 @@ Their partial work is in the tree, typechecks, lints and builds, but is NOT comp
 - **UI agent** finished the view-defaults refactor and U29 (mention count now agrees with its list), then died mid-U29 JSX. It also deleted `showRareNames` while inserting new state, which broke the build; I restored it.
 - **Money agent** got nowhere visible. M11, M17, L33, L35 and the `lastRunUsage` attribution question are all still open.
 
-### Engine audit - confirmed, NOT yet fixed
+### Engine audit - reconciled 04 Sep 2026 against the live corpus
+
+The ledger below was stale: git showed `1cd5827` landed the case-insensitive
+match, which closes the first finding. Re-measured rather than re-read, against
+the 496-review store after the reply backfill:
+
+- **Boo: CLOSED.** 20 reviews credited, 20 reviews whose text matches
+  `/\bboo\b/i`, 0 matching-but-uncredited. Was 18 of 20.
+- **Double-credit and blocked-vs-alias: LATENT, not currently triggered.** No
+  term in the live roster is owned by more than one artist (checked all 27), and
+  `blocked` is empty, so neither defect fires today. The code paths still permit
+  both, so they stay open as latent rather than closed.
+- **`lookupTerms` sort: the false claim is gone, the dead sort remains.** The
+  docstring that claimed it prevented shadowing is no longer there;
+  `artists.ts:462` still sorts by descending term length and `matchArtists`
+  unions every term independently, so the sort changes nothing. Cosmetic now
+  rather than misleading.
+
+### Engine audit - original findings
 
 20 of 182 agents completed before the limit. Four findings survived a
 three-skeptic adversarial pass and are reproduced with real reviews:
 
-- [ ] **`Boo` is credited with 18 mentions when 20 reviews name her** (high). `AMBIGUOUS` forces her into the capitalised-only branch, so "a great piercer called boo" and "Thank you boo" (both Trafford, both 5-star) attribute to nobody. Confirming her as staff cannot lift it - `AMBIGUOUS` is a hardcoded constant with no roster override. Both dropped reviews are 5-star, so they also vanish from the Priority view and the reward shortlist.
+- [x] **`Boo` is credited with 18 mentions when 20 reviews name her** (high). CLOSED by `1cd5827`; re-measured 04 Sep 2026 as 20 of 20, 0 missed. `AMBIGUOUS` forces her into the capitalised-only branch, so "a great piercer called boo" and "Thank you boo" (both Trafford, both 5-star) attribute to nobody. Confirming her as staff cannot lift it - `AMBIGUOUS` is a hardcoded constant with no roster override. Both dropped reviews are 5-star, so they also vanish from the Priority view and the reward shortlist.
 - [ ] **One term aliased to two artists credits BOTH** (high). Attaching "Molly" to Holly via the UI's own "+ Spelling" flow double-attributes 5 real Bluewater reviews - Holly goes 4 -> 9 while Mollie stays 12. Nothing rejects the edit: the UI clash check scans only artist NAMES, and the duplicates panel actively invites it by listing Holly/Molly at 0.75.
 - [ ] **`lookupTerms`' length-descending sort does nothing** (medium). Its comment claims it stops a short name being shadowed by a longer one; `matchArtists` tests every term independently and unions the results, so the sort only affects display order. 0 of 465 affected with the current roster - it bites on the first short name added. The docstring is the hazard.
 - [ ] **`blocked` is tested per-term and never reconciled with the alias list** (medium). Blocking "Molly" drops Mollie from 12 to 7 while her roster row still advertises "also matches Molly"; blocking a canonical name leaves the artist scoring through her aliases.
