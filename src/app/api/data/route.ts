@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { appUser } from "@/lib/app-auth";
 import { readWorkspace } from "@/lib/store";
-import { sentimentFor, topicsFor } from "@/lib/review-classify";
-import { matchArtists, readRoster } from "@/lib/artists";
+import { readRoster } from "@/lib/artists";
 import { readSettings } from "@/lib/settings";
+import { deriveReviews } from "@/lib/derive";
 
 /**
  * Never cached. This reads JSON files on the mounted volume that the owner can
@@ -33,14 +33,7 @@ export async function GET() {
     // Apify's raw response body - token errors included - in front of every
     // signed-in member. Errors are admin-only now.
     errors: user.role === "admin" ? workspace.errors : undefined,
-    reviews: workspace.reviews.map((review) => ({
-      ...review,
-      // A human correction outranks the rules. Without this a misclassified
-      // review could only be fixed by a code deploy.
-      sentiment: settings.overrides[String(review.id)] || sentimentFor(review.text, review.rating, settings.sentiment),
-      topics: topicsFor(review.text, settings.topics),
-      artists: matchArtists(review.text, roster, review.studio),
-    })),
+    reviews: deriveReviews(workspace.reviews, roster, settings),
     // The owner's own lists, so the client renders their decisions rather than
     // a copy of them kept in one browser's localStorage.
     topics: settings.topics.map((topic) => topic.name),

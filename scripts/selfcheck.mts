@@ -14,6 +14,7 @@ import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun,
 import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } from "../src/lib/time";
 import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, excerptAround, matchArtists, readRoster, studioBreakdown } from "../src/lib/artists";
 import { DEFAULT_SETTINGS, FILTERS, readSettings } from "../src/lib/settings";
+import { deriveReviews } from "../src/lib/derive";
 import { monthCost, monthlyBudget } from "../src/lib/sync-budget";
 import { dayKeyFor } from "../src/lib/time";
 
@@ -1243,6 +1244,67 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   const third = merge(withBlock);
   assert.deepEqual(third.addedArtists, [], "a blocked name is not counted as pending work");
   assert.ok(third.skippedBlocked.includes("Paige"), "it is reported as skipped instead");
+}
+
+// --- derived fields survive a sync ---------------------------------------------
+// `artists` is never written to the volume; it is attached on the way out. While
+// only /api/data did that, a sync handed the dashboard its whole review list with
+// the field missing, so Priority (rating 5 AND an artist named) and every artist
+// panel read zero until the next page load. Both routes go through deriveReviews
+// now, and this is what stops one of them drifting off it again.
+{
+  const roster = readRoster();
+  const named = roster.artists[0]?.name;
+  assert.ok(named, "the roster ships with at least one artist to test against");
+
+  const raw: StoredReview[] = [{
+    ...review("derive-1", "2026-07-02T10:00:00.000Z", `${named} was brilliant, so gentle.`),
+    rating: 5,
+  }];
+  assert.equal(raw[0].artists, undefined, "the stored shape carries no artists field");
+
+  const derived = deriveReviews(raw);
+  assert.deepEqual(derived[0].artists, [named], "deriveReviews attaches the roster match");
+  assert.ok(Array.isArray(derived[0].topics), "and topics");
+  assert.ok(derived[0].sentiment, "and sentiment");
+
+  // The exact predicate the Priority filter uses, against both shapes.
+  const priority = (r: StoredReview) => r.rating === 5 && (r.artists || []).length > 0;
+  assert.equal(priority(raw[0]), false, "raw sync payload would show Priority 0 - the reported bug");
+  assert.equal(priority(derived[0]), true, "derived payload counts it");
+
+  // Deriving must not mutate what the caller holds, or the object handed to
+  // writeWorkspace would gain a field the volume is not meant to keep.
+  assert.equal(raw[0].artists, undefined, "the input is left untouched");
+}
+
+// --- no sync response hands back a raw workspace --------------------------------
+// The first fix for this only covered persist(), which runs when a sync actually
+// brings something back. The steady state - "nothing new in the window" - returns
+// `{ ...before }` at status 200 on its own line, so the most common sync of all
+// still handed the dashboard reviews with no `artists` and zeroed Priority and
+// every artist panel until the next page load.
+//
+// Counting the spreads rather than testing one path on purpose: the defect is
+// that the route has several exits and only some of them derive. Every exit that
+// returns a workspace must go through syncBody().
+{
+  const routeSource = fs.readFileSync(new URL("../src/app/api/sync/route.ts", import.meta.url), "utf8");
+  const rawSpreads = [...routeSource.matchAll(/\{\s*\.\.\.(before|stored|readWorkspace\(\))/g)];
+  assert.equal(
+    rawSpreads.length,
+    0,
+    `every sync exit must wrap its workspace in syncBody(); found ${rawSpreads.length} raw spread(s): ${rawSpreads.map((m) => m[1]).join(", ")}`,
+  );
+  assert.ok(/function syncBody</.test(routeSource), "syncBody() is the single place that derives");
+  assert.ok(routeSource.includes("body: syncBody(payload)"), "persist() returns through it too");
+  // The assignment order is the whole guarantee: `reviews` last, so neither
+  // spread can put the raw array back.
+  assert.match(
+    routeSource,
+    /return \{ \.\.\.workspace, \.\.\.extra, reviews: deriveReviews\(workspace\.reviews\) \};/,
+    "syncBody assigns reviews after both spreads",
+  );
 }
 
 console.log("selfcheck OK");

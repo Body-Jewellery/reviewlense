@@ -6,6 +6,7 @@ import { encryptSession, googleSession, SESSION_COOKIE } from "@/lib/google-auth
 import { canReplace, mergeReviews, readWorkspace, writeWorkspace } from "@/lib/store";
 import type { ReviewSource, StoredLocation, StoredReview } from "@/lib/store";
 import { sentimentFor, topicsFor } from "@/lib/review-classify";
+import { deriveReviews } from "@/lib/derive";
 import { BUSINESS_NAME, branchName, formatDate, initialsFor, toneFor } from "@/lib/branches";
 import { checkGate, estimatedCost, isDeployed, readLedger, recordRun, reviewsStartDate, writeLedger } from "@/lib/sync-budget";
 import { branchPlaceIds } from "@/lib/branches";
@@ -66,6 +67,27 @@ function mergeLocations(existing: StoredLocation[], incoming: StoredLocation[]) 
 }
 
 /**
+ * The one way this route is allowed to put a workspace in a response.
+ *
+ * `artists` is derived on read and never stored, so a body built by spreading
+ * the stored workspace carries reviews without it - and the dashboard replaces
+ * its entire review list with whatever this route returns. Priority is
+ * `rating === 5 && an artist named`, so every such response silently zeroed
+ * Priority and every artist panel until the next page load.
+ *
+ * The first fix only covered persist(), which runs when a sync brings something
+ * back. It missed the steady state - "nothing new in the window" - which is the
+ * most common sync of all and returned the raw workspace at status 200. Hence a
+ * helper rather than a fix per exit: the exits kept outnumbering the fixes.
+ *
+ * `reviews` is assigned after both spreads so it cannot be overwritten by
+ * either one.
+ */
+function syncBody<W extends { reviews: StoredReview[] }, T extends object>(workspace: W, extra?: T) {
+  return { ...workspace, ...extra, reviews: deriveReviews(workspace.reviews) };
+}
+
+/**
  * Merges into stored data, refusing to let a weaker source overwrite a stronger
  * one. Returns the body and status rather than a response so a caller can attach
  * usage figures without re-parsing its own response.
@@ -75,7 +97,9 @@ function persist(source: ReviewSource, reviews: StoredReview[], locations: Store
   if (!canReplace(source, stored.source, stored.reviews.length)) {
     return {
       status: 409,
-      body: { ...stored, skipped: `Kept existing ${stored.source} data - refusing to overwrite it with ${source}.` },
+      body: syncBody(stored, {
+        skipped: `Kept existing ${stored.source} data - refusing to overwrite it with ${source}.`,
+      }),
     };
   }
   // A partial pull (some locations errored) merges instead of replacing, so a
@@ -88,8 +112,11 @@ function persist(source: ReviewSource, reviews: StoredReview[], locations: Store
     source,
     errors,
   };
+  // The volume keeps the raw reviews - `artists` is derived on read, never
+  // stored - but the response has to carry the derived fields, because the
+  // dashboard swaps its whole review list for whatever this returns.
   writeWorkspace(payload);
-  return { status: 200, body: payload };
+  return { status: 200, body: syncBody(payload) };
 }
 
 /** Ledger figures worth returning to a caller: what this month has cost so far. */
@@ -251,7 +278,7 @@ export async function POST(request: Request) {
   const gate = checkGate({ force: full || params.get("force") === "1", projectedReviews });
   if (!gate.allowed) {
     return NextResponse.json(
-      { ...readWorkspace(), skipped: gate.reason, usage: usageSummary(gate.ledger) },
+      syncBody(readWorkspace(), { skipped: gate.reason, usage: usageSummary(gate.ledger) }),
       { status: gate.status },
     );
   }
@@ -261,14 +288,14 @@ export async function POST(request: Request) {
   const stored = readWorkspace();
   if (!canReplace("apify", stored.source, stored.reviews.length)) {
     return NextResponse.json(
-      { ...stored, skipped: `Kept existing ${stored.source} data - an apify sync cannot replace it. Reconnect Google to sync.`, usage: usageSummary(gate.ledger) },
+      syncBody(stored, { skipped: `Kept existing ${stored.source} data - an apify sync cannot replace it. Reconnect Google to sync.`, usage: usageSummary(gate.ledger) }),
       { status: 409 },
     );
   }
 
   if (paidRunInFlight && Date.now() - paidRunInFlight < IN_FLIGHT_TIMEOUT_MS) {
     return NextResponse.json(
-      { ...stored, skipped: "A sync is already running. Wait for it to finish rather than starting a second billed run.", usage: usageSummary(gate.ledger) },
+      syncBody(stored, { skipped: "A sync is already running. Wait for it to finish rather than starting a second billed run.", usage: usageSummary(gate.ledger) }),
       { status: 409 },
     );
   }
@@ -312,7 +339,7 @@ export async function POST(request: Request) {
     }
     if (!apify.reviews.length) {
       // Nothing new in the window is the expected steady state, not a failure.
-      return NextResponse.json({ ...before, window, fetched: 0, newReviews: 0, usage });
+      return NextResponse.json(syncBody(before, { window, fetched: 0, newReviews: 0, usage }));
     }
     const { status, body } = persist("apify", apify.reviews, apify.locations, apify.errors);
     return NextResponse.json({ ...body, window, fetched: apify.fetched, newReviews, usage }, { status });
@@ -333,10 +360,9 @@ export async function POST(request: Request) {
   // mistaken for real data.
   if (isDeployed()) {
     return NextResponse.json(
-      {
-        ...readWorkspace(),
+      syncBody(readWorkspace(), {
         error: "No review source returned anything. Check APIFY_TOKEN and PLACE_IDS - refusing to fill the dashboard with demo data.",
-      },
+      }),
       { status: 502 },
     );
   }
