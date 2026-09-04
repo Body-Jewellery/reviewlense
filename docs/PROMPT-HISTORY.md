@@ -39,12 +39,19 @@ Reviews endpoint the app calls: https://developers.google.com/my-business/refere
 Phase 5 — Railway variables + volume
 Railway project → Variables:
 
+> **Redacted 04 Sep 2026.** This prompt pasted an environment block whose
+> admin password was a real, still-current value. That one line is now
+> `<redacted>`. Every other line in the block was already a placeholder and
+> is unchanged. The password remains in this repository's git history, so
+> the redaction stops it travelling into new clones and contexts - it does
+> not erase it. Rotating the password is the only thing that does.
+
 GOOGLE_CLIENT_ID=…
 GOOGLE_CLIENT_SECRET=…
 GOOGLE_REDIRECT_URI=https://reviewlens-production-be04.up.railway.app/api/auth/google/callback
 GOOGLE_SESSION_SECRET=   # long random string
 ADMIN_EMAIL=hemant@wbj.team
-ADMIN_PASSWORD=ReviewLens2026!wbj
+ADMIN_PASSWORD=<redacted - see Railway Variables>
 DATA_DIR=/data
 GOOGLE_MAPS_API_KEY=     # for Places fallback
 PLACE_IDS=               # optional branch Place IDs
@@ -117,7 +124,7 @@ you do all the needfuls which needs to be done, dont fucking ask me, once done t
 ### 10
 
 ```text
-Rotate the admin password. I generated the two secrets above, but not your admin password — you set that one, and I'd be overwriting your choice. ReviewLens2026!wbj is burned (in git history and this chat); make sure what's in Railway isn't it.
+Rotate the admin password. I generated the two secrets above, but not your admin password — you set that one, and I'd be overwriting your choice. That password is burned (in git history and this chat); make sure what's in Railway isn't it.
 
 Set up the daily cron. Railway cron needs the dashboard. Point a cron service at POST /api/sync with header x-cron-secret: 1b131cce…, once daily.
 
