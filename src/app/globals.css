@@ -484,6 +484,20 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .dark-mode .panel-field input { background: #17211d; color: #edf1eb; border-color: #405149; }
 .dark-mode .panel-field > span small { color: #9dab9f; }
 
+/* The reply-state toggle and the refresh control share a row. space-between
+   keeps the toggle left and the action right, matching the section heading
+   above it, which puts "View all" in the same place. */
+.reply-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 20px 0 0; }
+.reply-row .reply-picker { margin: 0; }
+/* .text-button already carries the coral, size and weight - this only adds the
+   hit area and the disabled state, so the control reads as a sibling of
+   "View all" rather than as a new kind of thing. */
+.refresh-replies { flex-shrink: 0; padding: 6px 8px; border-radius: 4px; white-space: nowrap; }
+.refresh-replies:hover:not(:disabled), .refresh-replies:focus-visible { background: #fff0eb; }
+.refresh-replies:disabled { color: #a4ada6; cursor: progress; }
+.dark-mode .refresh-replies:hover:not(:disabled), .dark-mode .refresh-replies:focus-visible { background: #3d2a26; }
+.dark-mode .refresh-replies:disabled { color: #7f8a83; }
+
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }
@@ -511,7 +525,11 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
   .topic-delete, .window-option { min-height: 44px; min-width: 44px; }
   /* An inline anchor ignores min-height, so give it a box first. */
   .google-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
-  .reply-button, .reply-panel-actions button, .reply-go { min-height: 44px; }
+  .reply-button, .reply-panel-actions button, .reply-go, .refresh-replies { min-height: 44px; }
+  /* Toggle and action stack rather than squeezing: the toggle alone is 267px of
+     a 358px column, which would leave the button about 80px. */
+  .reply-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .refresh-replies { align-self: flex-start; }
   .panel-field input, .panel-field button { min-height: 44px; }
   /* Copy, Reply on Google and Read the review do not fit one phone row. */
   .reply-panel-actions { flex-wrap: wrap; }
