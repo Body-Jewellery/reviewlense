@@ -233,10 +233,19 @@ async function fetchBusinessProfile(accessToken: string) {
 }
 
 export async function POST(request: Request) {
+  const params = new URL(request.url).searchParams;
   const cron = cronAuth(request);
   // Sync spends money and rewrites the shared dataset, so humans need the admin
   // role, not just a session. The cron secret stands in for an admin.
-  if (cron !== "ok" && (await appUser())?.role !== "admin") {
+  // A named single branch is what "Refresh replies" issues, and the owner asked
+  // for that to be every member's button, not just an admin's. It still spends
+  // money, so the guards that matter are unchanged and server side: the monthly
+  // review budget, SYNC_PAUSED, and the projected-size gate. What a member
+  // cannot do is issue the un-branched request, whose ceiling is the backfill
+  // cap times every branch.
+  const user = await appUser();
+  const memberRefresh = Boolean(user) && Boolean(params.get("branch"));
+  if (cron !== "ok" && user?.role !== "admin" && !memberRefresh) {
     const error = cron === "unconfigured"
       ? "Scheduled sync is not configured: CRON_SECRET is unset on the server."
       : cron === "mismatch"
@@ -248,7 +257,7 @@ export async function POST(request: Request) {
   // ?full=1 backfills complete review history; the default keeps daily syncs cheap.
   // ?branch=Liverpool limits a backfill to one branch so a big pull stays inside
   // the platform request timeout. Backfill each branch in its own call.
-  const params = new URL(request.url).searchParams;
+  // `params` is read at the top, because the auth check needs `branch`.
   const full = params.get("full") === "1";
   const branch = params.get("branch") || undefined;
 
