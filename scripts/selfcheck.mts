@@ -12,11 +12,11 @@ import { mapItems } from "../src/lib/apify";
 import { sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-classify";
 import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
 import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } from "../src/lib/time";
-import { DEFAULT_ROSTER, candidateNames, discoverArtists, duplicateSuggestions, excerptAround, matchArtists, readRoster, studioBreakdown } from "../src/lib/artists";
-import { DEFAULT_SETTINGS, FILTERS, readSettings } from "../src/lib/settings";
+import { DEFAULT_ROSTER, branchWords, candidateNames, discoverArtists, duplicateSuggestions, excerptAround, matchArtists, readRoster, studioBreakdown } from "../src/lib/artists";
+import { ASSIGNABLE_TONES, DEFAULT_SETTINGS, FILTERS, TONES, readSettings, writeSettings } from "../src/lib/settings";
 import { deriveReviews } from "../src/lib/derive";
 import { replyStyle, styleBrief } from "../src/lib/reply-style";
-import { GOOGLE_BUSINESS_REVIEWS, cleanReviewPanelUrl, ownerReplyUrl, placeIdFrom, reviewPanelId } from "../src/lib/google-links";
+import { GOOGLE_BUSINESS_REVIEWS, branchNameFromPanelUrl, cleanPlaceId, cleanReviewPanelUrl, ownerReplyUrl, placeIdFrom, reviewPanelId } from "../src/lib/google-links";
 import { monthCost, monthlyBudget } from "../src/lib/sync-budget";
 import { dayKeyFor } from "../src/lib/time";
 
@@ -1612,6 +1612,126 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.ok(guard.includes("google[.][a-z.]{2,6}"), "GoogleLink checks the scheme and host before rendering an href");
   assert.doesNotMatch(dash, /const href = review\.reviewUrl \|\| review\.googleMapsUrl;/,
     "and the unguarded version is gone");
+}
+
+// --- owner-added studios ------------------------------------------------------
+// The blocker this feature had: branchPlaceIds() read PLACE_IDS and nothing in
+// the repo wrote it, so a pasted place id would have been stored and then
+// ignored by every paid path - the actor's attribution map, the Places
+// fallback and the spend projection all read that one function.
+{
+  const priorPlaceIds = process.env.PLACE_IDS;
+  try {
+    process.env.PLACE_IDS = JSON.stringify({ Liverpool: "ChIJseedLiverpool" });
+    const settings = readSettings();
+    settings.placeIds = { Manchester: "ChIJownerManchester", Liverpool: "ChIJownerWins" };
+    settings.tones = { Manchester: "green" };
+    writeSettings(settings);
+
+    const merged = new Map(branchPlaceIds());
+    assert.equal(merged.get("Manchester"), "ChIJownerManchester", "an owner studio reaches branchPlaceIds");
+    assert.equal(merged.get("Liverpool"), "ChIJownerWins", "and overrides the env seed on a name collision");
+    assert.equal(toneFor("Manchester"), "green", "its assigned colour is used");
+    assert.equal(branchName("Tish Lyon Manchester, 12 Foo St"), "Manchester", "Google's title normalises to it");
+
+    // Longest name first. The old version scanned insertion order and returned
+    // the first substring hit, which was safe only because the five seed names
+    // happen not to be prefixes of one another.
+    const shadow = readSettings();
+    shadow.tones = { Oxford: "blue", "Oxford Street": "coral" };
+    writeSettings(shadow);
+    assert.equal(branchName("Tish Lyon Oxford Street"), "Oxford Street", "a shorter name cannot shadow a longer one");
+
+    // A malformed env var must not take the owner's studios with it.
+    process.env.PLACE_IDS = "{not json";
+    assert.ok(branchPlaceIds().length > 0, "owner studios survive a malformed PLACE_IDS");
+  } finally {
+    if (priorPlaceIds === undefined) delete process.env.PLACE_IDS;
+    else process.env.PLACE_IDS = priorPlaceIds;
+  }
+}
+
+// --- the two pastes are validated, not trusted --------------------------------
+{
+  // Not a ChIJ-and-27 rule: Google's own page shows GhIJ prefixes and says ids
+  // "vary in length with no maximum specified".
+  for (const valid of ["ChIJk12yPTwbdkgRg8YQ9H7woZI", "GhIJQWDl0CIeQUARxks3icF8U8A", "ChIJ-abc_DEF123"]) {
+    assert.equal(cleanPlaceId(valid), valid, `${valid.slice(0, 12)} is accepted`);
+  }
+  // The panel id from the OTHER paste is all digits. Pasting the two the wrong
+  // way round is the likeliest mistake, so a digit-leading value is refused.
+  for (const panelId of ["14265374027253885370", "11500655240131191667", "125564005710316940"]) {
+    assert.equal(cleanPlaceId(panelId), "", `the panel id ${panelId.slice(0, 8)} is not a place id`);
+  }
+  for (const bad of ["", "   ", "ChIJ", "ChIJ abc", "ChIJ/../etc", "javascript:alert(1)", "a".repeat(400)]) {
+    assert.equal(cleanPlaceId(bad), "", `refused: ${JSON.stringify(bad.slice(0, 18))}`);
+  }
+
+  // The name pre-fill, measured against the owner's five real panel URLs.
+  const panels: Array<[string, string]> = [
+    ["Oxford Street", "https://www.google.com/search?q=tish+lyon+oxford+street#mpd=~14265374027253885370/customers/reviews"],
+    ["Liverpool", "https://www.google.com/search?q=tish+lyon+liverpool+reviews#mpd=~987164437302004449/customers/reviews"],
+    ["Bluewater", "https://www.google.com/search?q=tish+lyon+bluewater#mpd=~125564005710316940/customers/reviews"],
+    ["Edinburgh", "https://www.google.com/search?q=tish+lyon+edinburgh+reviews#mpd=~262438405673005558/customers/reviews"],
+  ];
+  for (const [expected, url] of panels) {
+    assert.equal(branchNameFromPanelUrl(url), expected, `${expected} derives from its panel URL`);
+  }
+  // The fifth is the honest exception: the owner searched for the centre, so
+  // the guess is "Trafford Centre" against a stored "Trafford". Recorded here
+  // so the editable field is not mistaken for a formality.
+  assert.equal(
+    branchNameFromPanelUrl("https://www.google.com/search?q=tish+lyon+trafford+centre+reviews#mpd=~11500655240131191667/customers/reviews"),
+    "Trafford Centre",
+    "and one of the five needs an edit",
+  );
+  assert.equal(branchNameFromPanelUrl("not a url"), "", "rubbish gives nothing to pre-fill");
+}
+
+// --- a new studio's own words are not offered as staff ------------------------
+{
+  // NEVER_AN_ARTIST hardcodes the five original towns. A studio added from
+  // Settings brought its own, and they were proposed as piercers.
+  const words = branchWords(["Manchester Arndale", "St Davids"]);
+  assert.ok(words.has("manchester") && words.has("arndale") && words.has("davids"), "branch words are collected");
+  assert.ok(!words.has("st"), "two-letter fragments are not, or every initial would be blocked");
+
+  assert.ok(candidateNames("Arndale was lovely").includes("Arndale"), "unknown to the seed list, so proposed today");
+  assert.ok(!candidateNames("Arndale was lovely", words).includes("Arndale"), "and refused once it is a branch word");
+  // The guard must not suppress real names that happen to be in the sentence.
+  assert.ok(candidateNames("Izzy was lovely", words).includes("Izzy"), "a real piercer is still proposed");
+}
+
+// --- the colours a studio may be assigned -------------------------------------
+{
+  assert.ok(ASSIGNABLE_TONES.length > 0, "there is something to assign");
+  for (const tone of ASSIGNABLE_TONES) assert.ok(TONES.includes(tone), `${tone} is a tone globals.css has a rule for`);
+  assert.ok(!ASSIGNABLE_TONES.includes("all"), "the grey everything-row dot is never handed to a branch");
+
+  // Stored tones are re-cleaned on read, so a hand-edited settings.json cannot
+  // put an arbitrary string into a CSS class.
+  const settings = readSettings();
+  settings.tones = { Real: "green", Bogus: "'; drop", Empty: "" };
+  writeSettings(settings);
+  const back = readSettings().tones;
+  assert.equal(back.Real, "green", "a valid tone survives");
+  assert.equal(back.Bogus, undefined, "an invalid one is dropped, not rendered as a class");
+  assert.equal(back.Empty, undefined, "and so is an empty one");
+}
+
+// --- a studio the owner added survives a sync ---------------------------------
+{
+  // loadData merged base + `extra`; syncReviews rebuilt from the base list
+  // only, so an added studio appeared on page load and vanished on the next
+  // sync. Source-checked, because the merge lives in the component.
+  const dash = fs.readFileSync(new URL("../src/components/dashboard.tsx", import.meta.url), "utf8");
+  // Both merges spread `extra` AND pass the configured studios through
+  // withConfigured, so a branch the base list does not know survives a page
+  // load and a sync alike.
+  const wrapped = [...dash.matchAll(/setLocationList\(withConfigured\(\[\.\.\.merged, \.\.\.extra\]/g)];
+  assert.equal(wrapped.length, 2, "both location merges keep branches the base list does not know");
+  assert.doesNotMatch(dash, /setLocationList\(merged\)/, "and neither rebuilds from the base list alone");
+  assert.match(dash, /function withConfigured\(/, "the helper that adds never-synced studios exists");
 }
 
 console.log("selfcheck OK");

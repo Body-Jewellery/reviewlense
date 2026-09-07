@@ -197,3 +197,140 @@ clean. Re-run with `resumeFromRunId` to finish them from cache.
 Rendered and measured at 1440 and 390 — `audit-desktop-1440.png`, `audit-mobile-390.png`.
 Live probes: security headers served, `/api/data` 401 unauthenticated, `/` 307 → `/login`,
 topic delete 7 tags → 0, seed survives a full CRUD cycle, per-review override flips a verdict.
+
+
+---
+
+# Owner-managed studio locations - PLAN
+
+Requested 04 Sep 2026: *"it should be very easy for me to add more studios by just
+pasting a link, and the system must be able to serve all the functionalities its
+serving atm"*, then *"i'm fine pasting 2 links as well"*.
+
+Adding a branch today needs an env var edited on Railway **and** a code deploy:
+`PLACE_IDS`, the `tishLyonLocations` array in the client, and `BRANCH_TONES` for
+name normalisation. None of those are the owner's to change.
+
+## Acceptance (each line testable; tick only with evidence in the log)
+
+- [x] An admin adds a studio from Settings with two pastes and no deploy: the reviews
+      panel URL, and the Place ID.
+- [x] The branch name is pre-filled from the panel URL and editable. Measured: right
+      for 4 of the owner's 5 real URLs; "Trafford Centre" needs one edit.
+- [x] Saving refuses a malformed Place ID, a Place ID already used by another branch,
+      and a branch name already in use.
+- [x] A colour is assigned without being asked for. Owner: *"i'm not fussed about
+      colors tbh pick any color i dont care"*.
+- [x] Immediately after saving, with no sync: the branch appears in the sidebar, the
+      studio filter, the reply-state counts, Settings, and the "Refresh replies" loop.
+- [x] Reviews arrive only after a sync, offered as a separate click with its cost
+      shown. A form submit must never spend money on its own.
+- [ ] Every existing per-branch feature still works for both old and new branches:
+      sidebar count and Google total, studio scoping of every panel, review-to-branch
+      attribution, artist studio scoping, Reply on Google, Refresh replies, Places
+      fallback, CSV export.
+- [ ] Renaming a branch orphans nothing: reviews, `settings.reviewPanels` and artists'
+      `studios[]` all follow.
+- [x] `PLACE_IDS` keeps working as the fallback, so the deploy that ships this changes
+      no behaviour until the owner adds something.
+- [x] Gate green: `tsc --noEmit` 0, `eslint src scripts` 0, `npm run check` OK,
+      `npm run build` 0. Rendered and looked at, 1500px and 390px.
+
+## Evidence log (07 Sep 2026)
+
+- `branchPlaceIds()` merges settings over env: probed, six branches returned
+  including `Manchester Arndale -> ChIJmanchesterArndale`. The owner value wins
+  a name clash, and a malformed `PLACE_IDS` leaves the owner's studios standing.
+- `branchName` is longest-first: `Oxford` cannot shadow `Oxford Street`. Probed.
+- Add guards, every one against the running route: the two pastes swapped ->
+  400 "that looks like the reviews panel id"; a Maps URL -> 400; a valid studio
+  -> 200; a duplicate name -> 400; a duplicate place id -> 400 naming its
+  holder; a place id clashing with the `PLACE_IDS` seed -> 400 naming
+  `Oxford Street`, which is what proves the check runs against the merged map.
+- Stored shape after a valid add: name derived from the paste, colour assigned,
+  `rlz` and `oq` stripped from the panel URL.
+- Appears with no sync: the sidebar read `Manchester Arndale 0` and
+  `Leeds Trinity 0` immediately after saving, and all seven branches had a
+  Reply-on-Google row.
+- In the browser: pasting a panel URL filled the name "Leeds Trinity" without
+  typing; Add stayed disabled until both pastes were present; the form cleared
+  on success and the toast said reviews need Refresh replies.
+- 390px: 44px inputs and button, no horizontal overflow, labels above inputs.
+- Gate: `tsc --noEmit` 0, `eslint src scripts` 0, `npm run check` OK,
+  `npm run build` 0.
+- Test studios removed afterwards; settings back to the five branches with the
+  sign-off intact.
+
+## Still open, deliberately
+
+- Renaming a studio is not offered. Everything is keyed by the branch name -
+  stored reviews, `reviewPanels`, artists' `studios[]` - so a rename needs an
+  atomic migration across three stores. The owner said removal will never
+  happen and did not ask for renaming, so the UI adds and edits rather than
+  renames, which sidesteps it entirely.
+- `Refetch all` in Settings is still the dead control it was: one un-branched
+  request, refused by the projected-size gate. `Refresh replies` supersedes it.
+
+## Facts (Verified - source named)
+
+- All 27 rostered artists have `studios: []`, and `src/lib/artists.ts:453` says an
+  artist with no studios "matches everywhere" - so a new branch is covered by the
+  whole roster with no roster editing. Read from `/api/admin/artists?min=1`.
+- All 496 stored reviews carry a recoverable Place ID in `googleMapsUrl`
+  (`query_place_id=`), one distinct id per branch, zero ambiguity. Counted from
+  `.data/workspace.json`. So keying off the Place ID needs no paid refetch.
+- Panel id extraction from the owner's five real URLs: 5 of 5. Name derivation:
+  4 of 5 exact, Trafford yields "Trafford Centre".
+- `.playwright-mcp` tone classes present in `globals.css`: `all`, `blue`, `gold`,
+  `green`. Five branches already share four colours - Oxford Street and Edinburgh
+  are both `coral`.
+- Google documents a Place ID Finder: *"Use the place ID finder below to search for a
+  place and get its ID."* Fetched
+  developers.google.com/maps/documentation/places/web-service/place-id
+- Place IDs are NOT permanently stable. Same page: *"Place IDs may change over time"*,
+  refresh any *"more than 12 months old"*, and `NOT_FOUND` means the id *"is obsolete
+  ... if a business closes or moves"*. Refreshing is *"at no charge"*.
+- Place IDs are *"exempt from the caching restrictions"*, so storing them is allowed.
+- A single all-branch full sync is refused: probed live, 429, *"could return up to
+  25000 reviews and only 19440 of the 20000 monthly budget is left"*. Hence one
+  request per branch, which the new branch list must therefore drive.
+
+## Assumptions (to validate - how, when)
+
+- A `maps.app.goo.gl` shortlink or a `/maps/place/` URL can be resolved to a Place ID.
+  **Assumed, low confidence.** Validate by following a real shortlink from the owner
+  before offering it as an input; until then the Place ID Finder is the documented
+  route and the only one promised.
+- Text Search could derive a Place ID from the panel URL's `q`, making it one paste.
+  Dropped, not disproved: the owner accepted two pastes, which removes the API call,
+  its cost and the wrong-place risk entirely.
+
+## Unknowns (investigation tasks, owner = me)
+
+- Whether any consumer of the five-branch assumption is still unlisted. Dispatched to
+  four agents plus four adversarial checkers; their findings land in Decisions.
+- The exact Place ID character set and length bounds. Google publishes examples with
+  `ChIJ` and `GhIJ` prefixes and says length varies with no maximum, so a `ChIJ`-only
+  27-character regex would reject valid ids. Rule to be set from the fetched doc.
+
+## Decisions (what + why + what was rejected)
+
+- Two pastes, not one. Rejected Text Search resolution: the owner offered the second
+  paste, and free-text matching could silently attach the wrong shop.
+- Key data off the Place ID, not the branch name, so a rename is safe. Affordable
+  only because the id is already recoverable from every stored review for free.
+- Removal not built. Owner: *"there wont be such case ever"*.
+- Save never syncs. Spending on a form submit is wrong; the sync is a separate click
+  quoting its cost.
+- `PLACE_IDS` stays as a fallback rather than being migrated away, so shipping this
+  is behaviour-neutral until the owner uses it.
+
+## Open risks
+
+- Place IDs going stale is a real failure mode Google documents. Mitigation: store the
+  date each id was saved and surface `NOT_FOUND` as "re-paste this branch's Place ID"
+  rather than a silent sync failure.
+- A branch name is used as an object key in `settings.reviewPanels`. Key shape has to
+  be constrained or a pasted name could collide with something structural.
+- The first sync of a new branch is a full history pull for that branch. Bounded and
+  disclosed, but it is real money.

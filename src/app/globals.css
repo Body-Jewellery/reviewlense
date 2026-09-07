@@ -516,6 +516,26 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .signoff-field button:disabled { opacity: .45; }
 .dark-mode .signoff-field input { background: #17211d; color: #edf1eb; border-color: #405149; }
 
+/* Add a studio: three stacked fields and a button. Same shape as the panel-link
+   and sign-off rows, because it is the same kind of thing - the Settings modal
+   is about 420px, so nothing sits beside its own label. */
+.settings-row.add-studio { flex-wrap: wrap; }
+.settings-row.add-studio > div:first-child { flex: 1 1 100%; }
+.settings-row.add-studio small code { font: inherit; color: var(--ink); }
+.studio-form { display: grid; gap: 10px; margin-top: 12px; }
+.studio-form label { display: grid; gap: 4px; }
+.studio-form label > span { font: 10px 'DM Mono', monospace; letter-spacing: .4px; text-transform: uppercase; color: #7d8a83; }
+.studio-form input {
+  min-width: 0; width: 100%;
+  border: 1px solid var(--line); border-radius: 5px; background: white; color: var(--ink);
+  padding: 8px 10px; font: 11px 'DM Mono', monospace;
+}
+.studio-form input:focus-visible { outline: 2px solid var(--coral); outline-offset: 1px; }
+.studio-form button { justify-self: start; }
+.studio-form button:disabled { opacity: .45; }
+.dark-mode .studio-form input { background: #17211d; color: #edf1eb; border-color: #405149; }
+.dark-mode .studio-form label > span { color: #a1ada5; }
+
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }
@@ -544,6 +564,8 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
   /* An inline anchor ignores min-height, so give it a box first. */
   .google-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
   .reply-button, .reply-panel-actions button, .reply-go, .refresh-replies { min-height: 44px; }
+  .studio-form input, .studio-form button { min-height: 44px; }
+  .studio-form button { justify-self: stretch; }
   .signoff-field input, .signoff-field button { min-height: 44px; }
   /* Toggle and action stack rather than squeezing: the toggle alone is 267px of
      a 358px column, which would leave the button about 80px. */

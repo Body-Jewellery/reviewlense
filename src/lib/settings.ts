@@ -1,7 +1,34 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeJson } from "./store";
-import { cleanReviewPanelUrl } from "./google-links";
+import { cleanPlaceId, cleanReviewPanelUrl } from "./google-links";
+
+/** The dot colours globals.css actually has a rule for. */
+export const TONES = ["coral", "blue", "green", "gold", "all"];
+/**
+ * The ones a new studio may be assigned. "all" is the grey dot the sidebar's
+ * everything row uses, so it is a valid stored value but never handed out.
+ */
+export const ASSIGNABLE_TONES = ["coral", "blue", "green", "gold"];
+
+/**
+ * name -> value, with both sides validated and anything failing dropped.
+ *
+ * Keys are constrained as well as values: a branch name becomes an object key
+ * here and a React text node in the sidebar, and "__proto__" as a key is the
+ * one that is not merely ugly.
+ */
+function cleanRecord(input: unknown, cleanValue: (value: string) => string): Record<string, string> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    const name = String(key).replace(/[\r\n]+/g, " ").trim().slice(0, 60);
+    if (!name || name === "__proto__" || name === "constructor" || name === "prototype") continue;
+    const clean = cleanValue(String(value));
+    if (clean) out[name] = clean;
+  }
+  return out;
+}
 
 /**
  * Workspace settings the owner controls, kept on the volume beside artists.json.
@@ -111,6 +138,18 @@ export type Settings = {
    */
   reviewPanels: Record<string, string>;
   /**
+   * Studios the owner added, name -> Google Place ID.
+   *
+   * Merged over PLACE_IDS rather than replacing it, so the deploy that ships
+   * this changes nothing until the owner adds something. The place id is what
+   * every paid path needs - the Apify attribution map, the Places fallback and
+   * the spend projection all read branchPlaceIds() - so storing it anywhere the
+   * sync cannot see would make the whole feature a dead control.
+   */
+  placeIds: Record<string, string>;
+  /** name -> dot colour. Assigned when a studio is added; the owner does not pick. */
+  tones: Record<string, string>;
+  /**
    * The exact wording every drafted reply closes on.
    *
    * A preference, not a measurement, which is why it lives here rather than in
@@ -157,6 +196,10 @@ export const DEFAULT_SETTINGS: Settings = {
   // about the data: editable and deletable per branch like everything else here.
   // Chosen by the owner on 04 Sep 2026: always this wording, never "Team Tish".
   replySignOff: "Tish Team",
+  // Empty: the five original branches come from PLACE_IDS and BRANCH_TONES, and
+  // this is only what the owner has added since.
+  placeIds: {},
+  tones: {},
   reviewPanels: {
     "Oxford Street": "https://www.google.com/search?q=tish+lyon+oxford+street#mpd=~14265374027253885370/customers/reviews",
     "Liverpool": "https://www.google.com/search?q=tish+lyon+liverpool+reviews#mpd=~987164437302004449/customers/reviews",
@@ -231,6 +274,12 @@ export function readSettings(): Settings {
       replySignOff: typeof parsed.replySignOff === "string"
         ? parsed.replySignOff.replace(/[\r\n]+/g, " ").trim().slice(0, 40)
         : DEFAULT_SETTINGS.replySignOff,
+      // Re-cleaned on read, like reviewPanels: a hand-edited settings.json must
+      // not be able to put an unvalidated id into a billed actor input, and the
+      // reward route rewrites this whole file, so a field missing from here is
+      // erased from the volume on the next shortlist click.
+      placeIds: cleanRecord(parsed.placeIds, cleanPlaceId),
+      tones: cleanRecord(parsed.tones, (value) => (TONES.includes(value) ? value : "")),
       reviewPanels: parsed.reviewPanels && typeof parsed.reviewPanels === "object" && !Array.isArray(parsed.reviewPanels)
         ? Object.fromEntries(
             Object.entries(parsed.reviewPanels)

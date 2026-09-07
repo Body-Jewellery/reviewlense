@@ -551,18 +551,39 @@ const looseCase = (phrase: string) =>
  * Candidate names in one review, with no roster filtering applied. Exported for
  * the self-check so the grammar can be pinned independently of the roster.
  */
-export function candidateNames(text: string): string[] {
+/**
+ * The words in a set of branch names, for candidateNames to refuse.
+ *
+ * Takes names rather than reading settings, so this module stays free of the
+ * volume: candidateNames runs per review, and the self-check exercises it with
+ * DATA_DIR pointed at a temp directory.
+ */
+export function branchWords(branchNames: Iterable<string>): Set<string> {
+  const words = new Set<string>();
+  for (const name of branchNames) {
+    for (const word of String(name).toLowerCase().split(/[^a-z']+/i)) {
+      if (word.length > 2) words.add(word);
+    }
+  }
+  return words;
+}
+
+export function candidateNames(text: string, extraNeverNames?: Iterable<string>): string[] {
+  // NEVER_AN_ARTIST hardcodes the five original branches and their towns. A
+  // studio added from Settings brings its own words - its town, its street -
+  // and without these they would be proposed as members of staff.
+  const never = extraNeverNames ? new Set([...NEVER_AN_ARTIST, ...extraNeverNames]) : NEVER_AN_ARTIST;
   if (!text) return [];
   const out = new Set<string>();
   const add = (raw: string | undefined, index: number) => {
     if (!raw) return;
     const lower = raw.toLowerCase();
-    if (NEVER_AN_ARTIST.has(lower)) return;
+    if (never.has(lower)) return;
     // A pronoun or auxiliary is not a person, whatever the grammar saw.
     if (FUNCTION_WORDS.has(lower)) return;
     // Compound forms have to be screened segment by segment, or "Thank-you"
     // slips past a list that already contains "thank".
-    if (lower.split(/[-]/).some((part) => NEVER_AN_ARTIST.has(part) || FUNCTION_WORDS.has(part))) return;
+    if (lower.split(/[-]/).some((part) => never.has(part) || FUNCTION_WORDS.has(part))) return;
     // "John Lewis", "Oxford Street": a capitalised word followed by another is a
     // full name or a brand, not a staff first name.
     const after = text.slice(index + raw.length).match(/^\s+([A-Z][a-z]+)/);
@@ -625,6 +646,9 @@ export function discoverArtists(
   roster: Roster = readRoster(),
   minCount = 2,
 ): Suggestion[] {
+  // Every studio the corpus mentions, so a branch the owner added has its own
+  // words refused as candidate names without this module reading the volume.
+  const corpusBranchWords = branchWords(new Set(reviews.map((review) => review.studio)));
   const known = new Set<string>();
   for (const artist of roster.artists) {
     known.add(artist.name.toLowerCase());
@@ -634,7 +658,7 @@ export function discoverArtists(
 
   const tally = new Map<string, { count: number; studios: Set<string>; reviews: SuggestionReview[] }>();
   for (const review of reviews) {
-    for (const name of candidateNames(review.text || "")) {
+    for (const name of candidateNames(review.text || "", corpusBranchWords)) {
       if (known.has(name.toLowerCase())) continue;
       const entry = tally.get(name) || { count: 0, studios: new Set<string>(), reviews: [] };
       entry.count += 1;

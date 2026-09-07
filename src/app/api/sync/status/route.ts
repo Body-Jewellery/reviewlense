@@ -35,7 +35,7 @@ export async function GET() {
   // excluded, so if every recent run was that size the estimate collapsed to
   // zero and the price vanished from the footer exactly when syncs got big.
   // Derived from the real ceiling now, with room for the overlap window.
-  const routineCeiling = Number(process.env.SYNC_ROUTINE_CEILING) || (Number(process.env.APIFY_MAX_REVIEWS) || 50) * 5 * 2;
+  const routineCeiling = Number(process.env.SYNC_ROUTINE_CEILING) || (Number(process.env.APIFY_MAX_REVIEWS) || 50) * Math.max(1, branchPlaceIds().length) * 2;
   const incremental = ledger.history
     .filter((run) => run.reviews > 0 && run.reviews <= routineCeiling)
     .map((run) => run.reviews)

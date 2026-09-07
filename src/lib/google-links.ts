@@ -102,3 +102,51 @@ export function placeIdFrom(googleMapsUrl?: string): string {
     return "";
   }
 }
+
+/**
+ * A pasted Google Place ID, or "".
+ *
+ * Deliberately not a `ChIJ`-and-27-characters rule. Google's own page
+ * (developers.google.com/maps/documentation/places/web-service/place-id,
+ * fetched 04 Sep 2026) shows both `ChIJ` and `GhIJ` prefixes and says ids
+ * "vary in length with no maximum specified", so a prefix-and-length regex
+ * would reject valid ids.
+ *
+ * What it does enforce, because the value ends up in a URL and in a billed
+ * actor input: URL-safe characters only, a length band, and a non-digit first
+ * character. That last clause is the one that earns its place - the reviews
+ * panel id in the other paste is all digits (14265374027253885370), and
+ * pasting the two the wrong way round is the likeliest mistake there is.
+ */
+export function cleanPlaceId(pasted: string): string {
+  const value = (pasted || "").trim();
+  if (!/^[A-Za-z][A-Za-z0-9_-]{9,299}$/.test(value)) return "";
+  return value;
+}
+
+/**
+ * A branch name guessed from the panel URL's search text.
+ *
+ * The owner searched for the studio, so `q` holds the business name plus the
+ * branch plus whatever else they typed. Business words and search noise come
+ * out, the rest is the branch. Measured against the owner's five real URLs:
+ * right for Oxford Street, Liverpool, Bluewater and Edinburgh; "trafford
+ * centre reviews" yields "Trafford Centre" against a stored "Trafford". So
+ * this pre-fills an editable field rather than deciding anything.
+ */
+const NAME_NOISE = new Set(["reviews", "review", "piercing", "jewellery", "jewelry", "studio", "uk", "google"]);
+
+export function branchNameFromPanelUrl(panelUrl: string, business = "Tish Lyon"): string {
+  let q = "";
+  try {
+    q = new URL(panelUrl.trim()).searchParams.get("q") || "";
+  } catch {
+    return "";
+  }
+  const drop = new Set([...business.toLowerCase().split(/\s+/).filter(Boolean), ...NAME_NOISE]);
+  const words = q
+    .toLowerCase()
+    .split(/[^a-z0-9']+/i)
+    .filter((word) => word && !drop.has(word));
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+}

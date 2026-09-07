@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import type { AppUser } from "@/lib/app-auth";
 import type { StoredLocation, StoredReview } from "@/lib/store";
 import { dayKeyFor, formatDate, formatDateTime, formatDayInput, zonedDayEnd, zonedDayStart } from "@/lib/time";
-import { GOOGLE_BUSINESS_REVIEWS, ownerReplyUrl, reviewPanelId } from "@/lib/google-links";
+import { GOOGLE_BUSINESS_REVIEWS, branchNameFromPanelUrl, ownerReplyUrl, reviewPanelId } from "@/lib/google-links";
 import BrandMark from "@/components/brand-mark";
 import DateField from "@/components/date-field";
 
@@ -268,6 +268,29 @@ function Evidence({ name, reviews, count }: { name: string; reviews: SuggestionR
   );
 }
 
+const BUSINESS_LABEL = "Tish Lyon";
+
+/**
+ * Adds studios the owner has configured but that have never synced.
+ *
+ * A studio is real the moment it is added - sidebar row, filter entry,
+ * reply-state counts - and shows zero reviews until a sync fetches them. That
+ * is true rather than merely convenient: `locations` comes from
+ * workspace.json, which only a sync writes, so the alternative was a studio
+ * that existed in Settings and nowhere else until someone paid for a run.
+ */
+function withConfigured(
+  known: Studio[],
+  configured?: Array<{ name: string; placeId: string; tone: string }>,
+): Studio[] {
+  if (!configured?.length) return known;
+  const seen = new Set(known.map((studio) => studio.name.toLowerCase()));
+  const missing = configured
+    .filter((location) => !seen.has(location.name.toLowerCase()))
+    .map((location) => ({ name: location.name, count: 0, tone: location.tone || "all", business: BUSINESS_LABEL }));
+  return [...known, ...missing];
+}
+
 const tishLyonLocations: Studio[] = [
   { name: "Oxford Street", count: 0, tone: "coral", business: "Tish Lyon" },
   { name: "Liverpool", count: 0, tone: "blue", business: "Tish Lyon" },
@@ -429,8 +452,17 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const [refreshing, setRefreshing] = useState("");
   /** Per branch, the owner's Google reviews panel URL. Owner-supplied in Settings. */
   const [reviewPanels, setReviewPanels] = useState<Record<string, string>>({});
+  /**
+   * Studios the owner configured, held so a sync response cannot drop them.
+   * A sync reports only the branches it fetched, and one added a moment ago has
+   * not been fetched - rebuilding the sidebar from the response alone removed it.
+   */
+  const [configuredLocations, setConfiguredLocations] = useState<Array<{ name: string; placeId: string; tone: string }>>([]);
   /** What is typed into each branch's panel field before it is saved. */
   const [panelDrafts, setPanelDrafts] = useState<Record<string, string>>({});
+  /** The two pastes and the pre-filled name for a studio being added. */
+  const [newStudio, setNewStudio] = useState({ panelUrl: "", placeId: "", name: "" });
+  const [addingStudio, setAddingStudio] = useState(false);
   /** The exact line every drafted reply closes on. Owner's choice, from /api/data. */
   const [signOff, setSignOff] = useState("");
   const [signOffDraft, setSignOffDraft] = useState<string | null>(null);
@@ -590,9 +622,11 @@ export default function Dashboard({ user }: { user: AppUser }) {
         view?: ViewDefaults;
         reviewPanels?: Record<string, string>;
         replySignOff?: string;
+        configuredLocations?: Array<{ name: string; placeId: string; tone: string }>;
       };
       if (data.reviews) setReviewList(data.reviews as Review[]);
       if (data.reviewPanels && typeof data.reviewPanels === "object") setReviewPanels(data.reviewPanels as Record<string, string>);
+      if (Array.isArray(data.configuredLocations)) setConfiguredLocations(data.configuredLocations);
       // An empty string is a real setting - "measure it from the corpus" - so
       // this checks the type, not the truthiness.
       if (typeof data.replySignOff === "string") setSignOff(data.replySignOff);
@@ -606,8 +640,8 @@ export default function Dashboard({ user }: { user: AppUser }) {
         });
         const extra = data.locations
           .filter((location) => !tishLyonLocations.some((base) => base.name.toLowerCase() === location.name.toLowerCase()))
-          .map((location) => ({ name: location.name, count: location.count || 0, tone: "all", url: location.url, averageRating: location.averageRating }));
-        setLocationList([...merged, ...extra]);
+          .map((location) => ({ name: location.name, count: location.count || 0, tone: location.tone || "all", url: location.url, averageRating: location.averageRating }));
+        setLocationList(withConfigured([...merged, ...extra], data.configuredLocations));
       }
       if (data.syncedAt) setLastSynced(data.syncedAt);
       if (data.source) setDataSource(data.source);
@@ -1115,6 +1149,40 @@ export default function Dashboard({ user }: { user: AppUser }) {
     }
   }
 
+  /**
+   * Adds a studio from the two pasted links.
+   *
+   * One request, so a half-added studio cannot exist. The server validates both
+   * pastes, refuses a duplicate name or place id, and assigns the colour - all
+   * of which it has to do anyway, because a stale page could post anything.
+   */
+  async function addLocation() {
+    const panelUrl = newStudio.panelUrl.trim();
+    const placeId = newStudio.placeId.trim();
+    if (!panelUrl || !placeId) { setToast("Both links are needed: the reviews panel URL and the Place ID."); return; }
+    setAddingStudio(true);
+    try {
+      const response = await fetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "add-location", panelUrl, placeId, name: newStudio.name.trim() }),
+      });
+      const data = await response.json().catch(() => ({})) as { reviewPanels?: Record<string, string>; error?: string };
+      if (!response.ok) throw new Error(data.error || "The studio could not be added.");
+      if (data.reviewPanels) setReviewPanels(data.reviewPanels);
+      const added = newStudio.name.trim() || branchNameFromPanelUrl(panelUrl);
+      setNewStudio({ panelUrl: "", placeId: "", name: "" });
+      // The sidebar row and the filter come from /api/data; the reviews come
+      // from a sync, which is a paid run and stays the owner's separate click.
+      await loadData();
+      setToast(`${added} added. It has no reviews until you press Refresh replies.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "The studio could not be added.");
+    } finally {
+      setAddingStudio(false);
+    }
+  }
+
   /** Saves the closing line every draft will use. Empty falls back to measuring it. */
   async function saveSignOff() {
     const next = (signOffDraft ?? signOff).trim();
@@ -1266,7 +1334,20 @@ export default function Dashboard({ user }: { user: AppUser }) {
           const server = data.locations?.find((location) => location.name.toLowerCase() === base.name.toLowerCase());
           return server ? { ...base, count: server.count || nextReviews.filter((review) => review.studio === base.name).length, url: server.url, averageRating: server.averageRating } : base;
         });
-        setLocationList(merged);
+        // The same `extra` spread loadData does. Without it a studio the owner
+        // added appeared on page load and then vanished from the sidebar, the
+        // filter and the total the moment anything synced - the very bug the
+        // comment on the loadData merge claims to have fixed.
+        const extra = (data.locations || [])
+          .filter((location) => !tishLyonLocations.some((base) => base.name.toLowerCase() === location.name.toLowerCase()))
+          .map((location) => ({
+            name: location.name,
+            count: location.count || nextReviews.filter((review) => review.studio === location.name).length,
+            tone: location.tone || "all",
+            url: location.url,
+            averageRating: location.averageRating,
+          }));
+        setLocationList(withConfigured([...merged, ...extra], configuredLocations));
       }
       setLastSynced(syncedAt);
       // Without this the demo banner never shows after a sync that fell back to
@@ -2056,6 +2137,64 @@ function describeRosterAction(action: string, name: string, into?: string) {
                       onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void saveSignOff(); } }}
                     />
                     <button type="button" className="settings-action" disabled={signOffDraft === null || signOffDraft.trim() === signOff} onClick={saveSignOff}>Save</button>
+                  </div>
+                </div>
+              )}
+              {user.role === "admin" && (
+                <div className="settings-row add-studio">
+                  <div>
+                    <b>Add a studio</b>
+                    <small>
+                      Two pastes, no deploy. Signed in as the business, search the studio on Google, click <b>All Google reviews</b> and copy the address bar - that is the first one. The Place ID comes from Google&apos;s Place ID Finder and starts with <code>ChIJ</code>. The name fills itself in and stays editable; the colour is assigned.
+                    </small>
+                    <div className="studio-form">
+                      <label>
+                        <span>Reviews panel URL</span>
+                        <input
+                          type="url"
+                          inputMode="url"
+                          placeholder="https://www.google.com/search?q=…#mpd=~…/customers/reviews"
+                          value={newStudio.panelUrl}
+                          onChange={(event) => {
+                            const panelUrl = event.target.value;
+                            // The name follows the paste until it is edited by hand.
+                            setNewStudio((current) => ({
+                              ...current,
+                              panelUrl,
+                              name: current.name && current.name !== branchNameFromPanelUrl(current.panelUrl) ? current.name : branchNameFromPanelUrl(panelUrl),
+                            }));
+                          }}
+                        />
+                      </label>
+                      <label>
+                        <span>Place ID</span>
+                        <input
+                          type="text"
+                          placeholder="ChIJ…"
+                          value={newStudio.placeId}
+                          onChange={(event) => setNewStudio((current) => ({ ...current, placeId: event.target.value }))}
+                        />
+                      </label>
+                      <label>
+                        <span>Name</span>
+                        <input
+                          type="text"
+                          maxLength={60}
+                          placeholder="fills in from the panel URL"
+                          value={newStudio.name}
+                          onChange={(event) => setNewStudio((current) => ({ ...current, name: event.target.value }))}
+                          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addLocation(); } }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="settings-action"
+                        disabled={addingStudio || !newStudio.panelUrl.trim() || !newStudio.placeId.trim()}
+                        onClick={addLocation}
+                      >
+                        {addingStudio ? "Adding…" : "Add studio"}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

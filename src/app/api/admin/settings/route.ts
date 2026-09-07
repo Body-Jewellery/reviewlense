@@ -50,6 +50,8 @@ export async function POST(request: Request) {
     studio?: string;
     url?: string;
     signOff?: string;
+    placeId?: string;
+    panelUrl?: string;
   } | null;
 
   const action = body?.action;
@@ -122,6 +124,54 @@ export async function POST(request: Request) {
       if (value === "Positive" || value === "Neutral" || value === "Negative") settings.overrides[reviewId] = value;
       // Anything else clears it, so the rules take over again.
       else delete settings.overrides[reviewId];
+    } else if (action === "add-location") {
+      // One action and one write for the whole studio, so a half-added branch
+      // cannot exist: a name with no place id shows a sidebar row no sync can
+      // ever fill, and a place id with no name has nothing to file reviews
+      // under. Both halves are validated before anything is assigned.
+      const { cleanPlaceId, cleanReviewPanelUrl, branchNameFromPanelUrl } = await import("@/lib/google-links");
+      const { ASSIGNABLE_TONES } = await import("@/lib/settings");
+      const { BUSINESS_NAME, branchPlaceIds } = await import("@/lib/branches");
+
+      const panelUrl = cleanReviewPanelUrl((body?.panelUrl || "").trim());
+      if (!panelUrl) {
+        throw new Error(
+          "That is not the reviews panel link. Signed in as the business, search the studio on Google, click \"All Google reviews\", then copy the address bar - it ends in /customers/reviews.",
+        );
+      }
+
+      const pasted = (body?.placeId || "").trim();
+      const placeId = cleanPlaceId(pasted);
+      if (!placeId) {
+        throw new Error(
+          /^\d+$/.test(pasted)
+            ? "That looks like the reviews panel id, not the Place ID. A Place ID starts with a letter, usually ChIJ, and comes from Google's Place ID Finder."
+            : "That is not a Google Place ID. It starts with a letter, usually ChIJ, and comes from Google's Place ID Finder.",
+        );
+      }
+
+      const name = (body?.name || branchNameFromPanelUrl(panelUrl, BUSINESS_NAME) || "")
+        .replace(/[\r\n]+/g, " ").trim().slice(0, 60);
+      if (name.length < 2) throw new Error("Give the studio a name - it is what the sidebar and the filters call it.");
+      if (name === "All studios") throw new Error("\"All studios\" names the everything view, so a branch cannot use it.");
+
+      // Checked against the MERGED map, so a clash with a PLACE_IDS branch is
+      // caught as well as one with a studio already added here.
+      const existing = branchPlaceIds();
+      if (existing.some(([branch]) => branch.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`There is already a studio called ${name}.`);
+      }
+      const clash = existing.find(([, id]) => id === placeId);
+      if (clash) {
+        throw new Error(`That Place ID is already ${clash[0]}. Two studios pointing at one place would show the same reviews twice.`);
+      }
+
+      settings.placeIds[name] = placeId;
+      settings.reviewPanels[name] = panelUrl;
+      // Assigned rather than asked for - "i'm not fussed about colors tbh pick
+      // any color i dont care". Cycles, because more studios are possible than
+      // globals.css has dot rules for.
+      settings.tones[name] = ASSIGNABLE_TONES[Object.keys(settings.tones).length % ASSIGNABLE_TONES.length];
     } else if (action === "sign-off") {
       // One line, and short. It is pasted into a prompt as the literal closing
       // line, so a newline or a paragraph would rewrite the instruction rather

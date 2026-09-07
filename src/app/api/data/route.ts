@@ -47,5 +47,19 @@ export async function GET() {
     reviewPanels: settings.reviewPanels,
     /** The line every drafted reply closes on. Owner's choice, see settings.ts. */
     replySignOff: settings.replySignOff,
+    /**
+     * Studios the owner has configured, whether or not one has ever synced.
+     *
+     * `locations` above comes from workspace.json, which only a sync writes, so
+     * a studio added from Settings had no sidebar row, no filter entry and no
+     * reply-state count until someone paid for a run. It exists the moment it
+     * is added now, showing zero reviews - which is true, and better than
+     * being invisible.
+     */
+    configuredLocations: Object.entries(settings.placeIds).map(([name, placeId]) => ({
+      name,
+      placeId,
+      tone: settings.tones[name] || "all",
+    })),
   });
 }
