@@ -5,7 +5,8 @@ import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { AppUser } from "@/lib/app-auth";
 import type { StoredLocation, StoredReview } from "@/lib/store";
-import { dayKeyFor, formatDate, formatDateTime, formatDayInput, zonedDayEnd, zonedDayStart } from "@/lib/time";
+import { dayKeyFor, formatDate, formatDateTime, formatDayInput, zonedDayStart } from "@/lib/time";
+import { OPEN_END, dayRange, inWindow, rankArtists } from "@/lib/mentions";
 import { GOOGLE_BUSINESS_REVIEWS, branchNameFromPanelUrl, ownerReplyUrl, reviewPanelId } from "@/lib/google-links";
 import BrandMark from "@/components/brand-mark";
 import DateField from "@/components/date-field";
@@ -58,7 +59,6 @@ const WINDOW_KEYS = {
   feed: "reviewlens-feed-window",
 } as const;
 type WindowPanel = keyof typeof WINDOW_KEYS;
-const OPEN_END = Number.MAX_SAFE_INTEGER;
 const DAY_MS = 86400000;
 
 function readWindow(key: string): WindowState | null {
@@ -78,21 +78,9 @@ function readWindow(key: string): WindowState | null {
  * hydration, which yields an open range so the server and client agree.
  */
 function windowRange(state: WindowState, nowMs: number) {
-  if (state.days === CUSTOM_DAYS) {
-    // Normalise the dates before deriving boundaries: swapping the computed
-    // endpoints instead would put the inclusive end-of-day on the wrong side.
-    let { from, to } = state;
-    if (from && to && from > to) [from, to] = [to, from];
-    // Boundaries are UK calendar days: everyone using this is in the UK, so
-    // "30 June" means that day as lived here, not the UTC day of the same name.
-    const start = from ? zonedDayStart(from) : NaN;
-    // Inclusive end: picking 30 June means through the whole of that UK day.
-    const end = to ? zonedDayEnd(to) : NaN;
-    return {
-      from: Number.isNaN(start) ? 0 : start,
-      to: Number.isNaN(end) ? OPEN_END : end,
-    };
-  }
+  // UK calendar days, inclusive at both ends. Shared with /api/mentions so the
+  // payroll bonus tool sees exactly the range this panel shows.
+  if (state.days === CUSTOM_DAYS) return dayRange(state.from, state.to);
   if (!state.days || !nowMs) return { from: 0, to: OPEN_END };
   // N London calendar days ending today, inclusive - not "now minus N x 24h".
   // The clock is floored to the hour, so the rolling version started "last 7
@@ -129,13 +117,6 @@ function windowLabelFor(state: WindowState) {
   if (state.from) return `since ${shortDate(state.from)}`;
   if (state.to) return `up to ${shortDate(state.to)}`;
   return "a custom range";
-}
-
-function inWindow(dateISO: string | undefined, range: { from: number; to: number }) {
-  // Undated reviews are never hidden by a window; a missing date is not evidence.
-  if (!dateISO) return true;
-  const time = Date.parse(dateISO);
-  return Number.isNaN(time) || (time >= range.from && time <= range.to);
 }
 
 /** Preset buttons plus native date inputs when Custom is chosen. */
@@ -822,41 +803,10 @@ export default function Dashboard({ user }: { user: AppUser }) {
   const rankWindowLabel = windowLabelFor(rankWindow);
   /**
    * Distinct customers per artist, not raw mentions: one review is one customer
-   * event however many times it names the artist.
+   * event however many times it names the artist. The maths lives in
+   * lib/mentions so GET /api/mentions (the payroll bonus feed) cannot drift.
    */
-  const artistRanking = useMemo(() => {
-    const byArtist = new Map<string, { ids: Set<string>; stars: Map<number, number> }>();
-    for (const review of dataReviews) {
-      if (activeStudio !== "All studios" && review.studio !== activeStudio) continue;
-      if (!inWindow(review.dateISO, rankRange)) continue;
-      for (const artist of artistsOf(review)) {
-        const entry = byArtist.get(artist) || { ids: new Set<string>(), stars: new Map<number, number>() };
-        const id = String(review.id);
-        // Only count a review once per artist, however often it names them.
-        if (!entry.ids.has(id)) {
-          entry.ids.add(id);
-          if (review.rating) entry.stars.set(review.rating, (entry.stars.get(review.rating) || 0) + 1);
-        }
-        byArtist.set(artist, entry);
-      }
-    }
-    const ranked = [...byArtist.entries()]
-      .map(([artist, entry]) => ({
-        artist,
-        count: entry.ids.size,
-        // Descending star order, and star levels with no reviews are omitted
-        // rather than shown as zeroes.
-        stars: [5, 4, 3, 2, 1]
-          .map((stars) => ({ stars, count: entry.stars.get(stars) || 0 }))
-          .filter((row) => row.count > 0),
-      }))
-      .sort((a, b) => b.count - a.count || a.artist.localeCompare(b.artist));
-    return {
-      rows: ranked,
-      artists: ranked.length,
-      mentions: ranked.reduce((sum, row) => sum + row.count, 0),
-    };
-  }, [dataReviews, activeStudio, rankRange]);
+  const artistRanking = useMemo(() => rankArtists(dataReviews, rankRange, activeStudio), [dataReviews, activeStudio, rankRange]);
   const maxArtistCount = Math.max(1, ...artistRanking.rows.map((row) => row.count));
   /** Counts per star level over the studio-scoped set, highest star first. */
   // Was studio-only, so it disagreed with the feed whenever a topic or artist

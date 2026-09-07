@@ -19,6 +19,7 @@ import { replyStyle, styleBrief } from "../src/lib/reply-style";
 import { GOOGLE_BUSINESS_REVIEWS, branchNameFromPanelUrl, cleanPlaceId, cleanReviewPanelUrl, ownerReplyUrl, placeIdFrom, reviewPanelId } from "../src/lib/google-links";
 import { monthCost, monthlyBudget } from "../src/lib/sync-budget";
 import { dayKeyFor } from "../src/lib/time";
+import { OPEN_END, dayRange, rankArtists, starsAt } from "../src/lib/mentions";
 
 const OXFORD = "ChIJk12yPTwbdkgRg8YQ9H7woZI";
 const LIVERPOOL = "ChIJL_vaIvAhe0gR5N51fKgXSYE";
@@ -1732,6 +1733,43 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(wrapped.length, 2, "both location merges keep branches the base list does not know");
   assert.doesNotMatch(dash, /setLocationList\(merged\)/, "and neither rebuilds from the base list alone");
   assert.match(dash, /function withConfigured\(/, "the helper that adds never-synced studios exists");
+}
+
+// --- artist ranking, shared by the panel and /api/mentions -----------------
+// Money rides on these numbers (the payroll bonus tool pays per 5-star review),
+// so the counting rules and the London day boundaries are pinned here.
+{
+  const named = (id: string, dateISO: string, artists: string[], rating = 5, studio = "Liverpool"): StoredReview =>
+    ({ ...review(id, dateISO), artists, rating, studio });
+  const may = dayRange("2026-05-01", "2026-05-31");
+  const sample: StoredReview[] = [
+    named("a", "2026-05-10T10:00:00Z", ["Izzy", "Izzy", "Boo"]), // names Izzy twice: counts once
+    named("b", "2026-05-31T22:59:59Z", ["Izzy"], 4), // 23:59:59 BST on 31 May: in
+    named("c", "2026-05-31T23:00:00Z", ["Izzy"]), // 00:00 BST on 1 June: out
+    named("d", "2026-04-30T23:00:00Z", ["Boo"]), // 00:00 BST on 1 May: in
+    named("e", "2026-04-30T22:59:59Z", ["Boo"]), // 23:59:59 BST on 30 April: out
+    { ...named("f", "2026-05-10T10:00:00Z", ["Boo"]), dateISO: undefined }, // undated: never hidden
+    named("g", "2026-05-15T10:00:00Z", ["Boo"], 5, "Trafford"),
+  ];
+  const ranking = rankArtists(sample, may);
+  const izzy = ranking.rows.find((row) => row.artist === "Izzy");
+  const boo = ranking.rows.find((row) => row.artist === "Boo");
+  assert.ok(izzy && boo);
+  assert.equal(izzy.count, 2, "one review counts once per artist; the inclusive end takes 23:59:59 BST");
+  assert.deepEqual(izzy.stars, [{ stars: 5, count: 1 }, { stars: 4, count: 1 }], "descending stars, empty levels omitted");
+  assert.equal(starsAt(izzy, 5), 1);
+  assert.equal(starsAt(izzy, 3), 0, "absent level reads as 0");
+  assert.equal(boo.count, 4, "a, d (00:00 BST on 1 May), f (undated), g");
+  assert.equal(ranking.rows[0].artist, "Boo", "sorted by count, descending");
+  assert.deepEqual([ranking.artists, ranking.mentions], [2, 6]);
+  assert.equal(rankArtists(sample, may, "Trafford").mentions, 1, "studio scope keeps one branch");
+  assert.deepEqual(dayRange("2026-05-31", "2026-05-01"), may, "swapped ends normalise before resolving");
+  assert.deepEqual(dayRange("", ""), { from: 0, to: OPEN_END }, "no dates is an open range");
+  assert.equal(dayRange("2026-05-01", "").to, OPEN_END);
+  // The panel must use the shared function, not a private copy of it.
+  const dash = fs.readFileSync(new URL("../src/components/dashboard.tsx", import.meta.url), "utf8");
+  assert.match(dash, /rankArtists\(dataReviews, rankRange, activeStudio\)/, "the panel ranks through lib/mentions");
+  assert.doesNotMatch(dash, /function inWindow\(/, "no second copy of the window rule in the component");
 }
 
 console.log("selfcheck OK");
