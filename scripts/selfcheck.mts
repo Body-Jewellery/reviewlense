@@ -1969,6 +1969,29 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(looseHeader.mode, "template", "column names match ignoring case and surrounding whitespace");
   assert.deepEqual(looseHeader.rows[0], ["Hannah Rees", "156.43", "29.45", "30.00", "315.88"]);
   assert.equal(out.mode, "append", "a sheet without the three columns keeps the appended-columns behaviour");
+  // Total Gross is the SUM of the paid columns when the sheet has them, never the
+  // old Total Gross moved by the bonus: a row copied from another employee's
+  // carries a Total Gross that was never true for this person (Hemant, 09 Sep 2026).
+  const copied = applyBonuses(
+    {
+      header: ["Name", "Total Basic Pay", "Bonus", "Commission", "Influencer", "Review", "Total Holiday Pay Gross", "Statutory Sick Days", "Travel Allowance", "Total Gross"],
+      rows: [
+        ["Hannah Rees", "£2,022.57", "", "", "", "", "£0.00", "", "", "£2,036.36"],
+        ["Mia Georgiou", "1,200.00", "50.00", "5.00", "", "", "", "3", "25.00", "1280.00"],
+        ["Someone Else", "900.00", "", "", "", "", "", "", "", "900.00"],
+      ],
+    },
+    "Name",
+    "Total Gross",
+    bonuses,
+  );
+  assert.equal(copied.grossFormula, "sum");
+  assert.deepEqual(copied.rows[0], ["Hannah Rees", "£2,022.57", "", "156.43", "29.45", "30.00", "£0.00", "", "", "2238.45"], "2022.57 + 0 + 156.43 + 29.45 + 30.00 + 0 + 0 - not the stale 2036.36 plus the bonuses");
+  assert.deepEqual(copied.rows[1], ["Mia Georgiou", "1,200.00", "50.00", "154.39", "0.00", "0.00", "", "3", "25.00", "1429.39"], "Bonus and Travel Allowance are paid and added; Statutory Sick Days is a count and is not: 1200 + 50 + 154.39 + 25");
+  assert.deepEqual(copied.rows[2], ["Someone Else", "900.00", "", "", "", "", "", "", "", "900.00"], "no bonus, nothing written");
+  assert.equal(filled.grossFormula, "sum", "the owner's sheet has Total Basic Pay, so it sums");
+  assert.equal(looseHeader.grossFormula, "delta", "a sheet with the three bonus columns but no Total Basic Pay can only move the wages column by the bonus");
+  assert.equal(out.grossFormula, null, "append mode has no Total Gross to recompute");
 
   // The ShopifyQL that is sent, and the response shapes accepted.
   assert.equal(

@@ -439,6 +439,15 @@ Hemant added a second employee to the sheet he had already run once (same filena
 - [x] Gate: tsc 0 · eslint 0 · clean build 0 (self-check unchanged, OK)
 - [ ] Live: Hemant re-picks his 2-row sheet after the deploy and the download has both rows
 
+## Follow-up - v0.3.4, same day: "Total Gross must be the sum of the paid components"
+Hemant pasted Amber's row: 2,022.57 + 0.00 + 13.79 + 0.00 + 0.00 + 0.00 = 2,036.36 = the Total Gross shown, so that row was right. The reproduction (scratchpad/gross.mts) exposed the real weakness: v0.3.1 moved the OLD Total Gross by the bonus change, so a row whose Total Gross was stale on the way in (copied from another employee: Basic 2,022.57, no commission, Total Gross 2,036.36) came out 2056.59 where the sum of paid columns is 2042.80. Hemant approved the sum formula on 09 Sep and reaffirmed it; v0.3.4 uses it.
+Formula (template mode, when the sheet has Total Basic Pay): Total Gross = Total Basic Pay + Bonus + Commission + Influencer + Review + Total Holiday Pay Gross + Travel Allowance, each blank counted as 0, columns the sheet lacks skipped. Salary and Statutory Sick Days are NOT added (Assumed: Salary is not a paid-this-period column on his sheet; Sick Days is a count) - flagged to Hemant. A sheet with the three bonus columns but no Total Basic Pay keeps the v0.3.1 delta behaviour.
+- [x] Self-check: copied row → 2238.45 (2022.57 + 156.43 + 29.45 + 30.00), Bonus 50 and Travel 25 added while Statutory Sick Days "3" is not → 1429.39, no-bonus row byte-identical; `grossFormula` sum / delta / null pinned; earlier template asserts unchanged and still green - `npm run check` "selfcheck OK"
+- [x] Gate: tsc 0 · eslint 0 · check 0 · clean build 0
+- [x] Reproduction after the fix: pasted row → 2036.36 (unchanged, it was already the sum); copied row → 2042.80 = 2022.57 + 20.23
+- [x] Browser, local prod build + stub, fictional 5-row template: Hannah 2,022.57 + 156.43 + 29.45 + 0.00 + 0.00 = 2208.45; Mia 1,440.00 + 154.39 + 3.50 = 1597.89; Valentina 2,000.00 + 256.93 + 18.15 = 2275.08; Front Desk untouched; totals row 7181.42; hint names the formula - scratchpad/evidence/step3-sum-1440.png, step3-sum-390.png (390: no page overflow)
+- [ ] Live: Hemant confirms whether Salary is ever paid on top of Total Basic Pay (if yes, add it to the sum) and re-runs his sheet
+
 ## Not built, deliberately
 - Preserving "£" / thousands separators in rewritten wage cells (Excel reformats on open; the value is what matters).
 - Updating a totals row that did not already equal the sum (guessing at a footer is how a wrong number ships).

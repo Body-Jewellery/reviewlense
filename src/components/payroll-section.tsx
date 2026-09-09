@@ -381,7 +381,7 @@ export default function PayrollSection({ user, today }: { user: AppUser; today: 
       <div className={`pay-card ${calc ? "" : "dimmed"}`}>
         <div className="pay-step"><span className="pay-no">3</span><h3>Add the bonuses to the payroll CSV</h3></div>
         {file && templateColumns(file.table.header) ? (
-          <p className="pay-hint">The file is read here in your browser and never uploaded. It already has <b>Commission</b>, <b>Influencer</b> and <b>Review</b> columns, so they are filled in place (POS 1% → Commission, Influencer 1% → Influencer, Review bonus → Review) and the wages column moves by the same amount. Nothing is appended; every other cell is left exactly as it was.</p>
+          <p className="pay-hint">The file is read here in your browser and never uploaded. It already has <b>Commission</b>, <b>Influencer</b> and <b>Review</b> columns, so they are filled in place (POS 1% → Commission, Influencer 1% → Influencer, Review bonus → Review). The wages column is then recomputed as <b>Total Basic Pay + Bonus + Commission + Influencer + Review + Total Holiday Pay Gross + Travel Allowance</b>, using the columns the sheet has; without a Total Basic Pay column it is moved by the bonus instead. Nothing is appended; every other cell is left exactly as it was.</p>
         ) : (
           <p className="pay-hint">The file is read here in your browser and never uploaded. Every original column is kept; the bonus columns and a <b>Final wage</b> column are appended. A sheet that already has Commission, Influencer and Review columns is filled in place instead.</p>
         )}
@@ -434,7 +434,7 @@ export default function PayrollSection({ user, today }: { user: AppUser; today: 
                   <ul className="pay-warnings"><li><b>Not in the payroll file, so their bonus is not applied:</b> {output.result.missing.join(", ")}. Check the spelling in the payroll file, or the mapping above.</li></ul>
                 )}
                 {output.result.badWages.length > 0 && (
-                  <ul className="pay-warnings"><li><b>{output.result.mode === "template" ? "Wage cell not a number, left as it was (bonus cells still filled):" : "Wage cell not a number, final wage left blank:"}</b> {output.result.badWages.join(", ")}.</li></ul>
+                  <ul className="pay-warnings"><li><b>{output.result.mode === "template" ? "Pay cells not numbers, wages column left as it was (bonus cells still filled):" : "Wage cell not a number, final wage left blank:"}</b> {output.result.badWages.join(", ")}.</li></ul>
                 )}
                 <div className="pay-table-wrap">
                   <table className="pay-table compact">

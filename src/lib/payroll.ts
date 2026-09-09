@@ -11,11 +11,18 @@ import type { CsvTable } from "./csv";
  * - **template** - the owner's payroll sheet already carries Commission,
  *   Influencer and Review columns (09 Sep 2026). Those cells are filled in
  *   place: POS 1% -> Commission, Influencer 1% -> Influencer, Review bonus ->
- *   Review. The wages column ("Total Gross") moves by the difference between
- *   what the three cells held and what they hold now, so a sheet that was
- *   already part-filled is adjusted, never paid twice. Nothing is appended. A
- *   row with no name whose wages cell equalled the sum of the named rows is a
- *   totals row and is rewritten to the new sum; any other unnamed row is left.
+ *   Review. The wages column ("Total Gross") is then recomputed as the SUM of
+ *   the paid columns the sheet has - Total Basic Pay + Bonus + Commission +
+ *   Influencer + Review + Total Holiday Pay Gross + Travel Allowance - so a
+ *   Total Gross that was stale on the way in (a row copied from another
+ *   employee's) does not survive. Salary and Statutory Sick Days are not added:
+ *   the first is not a paid-this-period column on the owner's sheet and the
+ *   second is a count of days. A sheet with the three bonus columns but no
+ *   Total Basic Pay cannot be summed, so its wages column is moved by the
+ *   difference between what the three cells held and what they hold now.
+ *   Nothing is appended. A row with no name whose wages cell equalled the sum
+ *   of the named rows is a totals row and is rewritten to the new sum; any
+ *   other unnamed row is left.
  * - **append** - any other file. The bonus columns and a Final wage are
  *   appended and the original wage column is never edited.
  *
@@ -27,9 +34,13 @@ export const BONUS_COLUMNS = ["POS 1%", "Influencer 1%", "Review bonus", "Total 
 export const FINAL_WAGE_COLUMN = "Final wage";
 /** The owner's own headings, matched ignoring case and surrounding whitespace. */
 export const TEMPLATE_COLUMNS = { pos: "Commission", influencer: "Influencer", review: "Review" } as const;
+/** Paid columns that make up Total Gross alongside the three bonuses, when the sheet has them. */
+export const PAID_COLUMNS = ["Total Basic Pay", "Bonus", "Total Holiday Pay Gross", "Travel Allowance"] as const;
 
 export type PayrollOutput = {
   mode: "template" | "append";
+  /** Template mode: "sum" of the paid columns when Total Basic Pay exists, else "delta" (wages moved by the bonus change). Append mode: null. */
+  grossFormula: "sum" | "delta" | null;
   header: string[];
   rows: string[][];
   /** Payroll rows that found a bonus row. */
@@ -38,7 +49,7 @@ export type PayrollOutput = {
   missing: string[];
   /** Payroll rows with no bonus row; they are listed for the eye. */
   unmatchedPayroll: string[];
-  /** Payroll rows whose wage cell did not read as a number: append mode leaves the final wage blank, template mode leaves the wage cell as it was. */
+  /** Payroll rows whose pay cells did not read as numbers: append mode leaves the final wage blank, template mode leaves the wages cell as it was. */
   badWages: string[];
   /** Column indexes this run wrote to, for the preview to highlight. */
   changedColumns: number[];
@@ -66,13 +77,15 @@ const headingKey = (heading: string) => heading.replace(/\s+/g, " ").trim().toLo
 /** A blank cell is 0; anything else must read as money, or the row's wage is not touched. */
 const heldAmount = (cell: string | undefined) => ((cell ?? "").trim() === "" ? 0 : parseWage(cell ?? ""));
 
-/** Indexes of the three template columns, or null when the sheet does not have all of them. */
+/** Indexes of the template columns (-1 for an absent paid column), or null when the sheet lacks any of the three bonus columns. */
 export function templateColumns(header: string[]) {
   const find = (name: string) => header.findIndex((heading) => headingKey(heading) === name.toLowerCase());
   const pos = find(TEMPLATE_COLUMNS.pos);
   const influencer = find(TEMPLATE_COLUMNS.influencer);
   const review = find(TEMPLATE_COLUMNS.review);
-  return pos > -1 && influencer > -1 && review > -1 ? { pos, influencer, review } : null;
+  if (pos === -1 || influencer === -1 || review === -1) return null;
+  const [basic, bonus, holiday, travel] = PAID_COLUMNS.map(find);
+  return { pos, influencer, review, basic, bonus, holiday, travel };
 }
 
 export function applyBonuses(table: CsvTable, nameColumn: string, wagesColumn: string, bonuses: BonusRow[]): PayrollOutput {
@@ -86,6 +99,7 @@ export function applyBonuses(table: CsvTable, nameColumn: string, wagesColumn: s
   const unmatchedPayroll: string[] = [];
   const badWages: string[] = [];
   const template = templateColumns(table.header);
+  const sums = template !== null && template.basic > -1;
 
   // Sum of the named rows' wages before and after, so a totals row can be
   // recognised (it equals the "before" sum) and rewritten (to the "after" sum).
@@ -127,16 +141,27 @@ export function applyBonuses(table: CsvTable, nameColumn: string, wagesColumn: s
     next[template.influencer] = money(bonus.influencerBonus);
     next[template.review] = money(bonus.reviewBonus);
 
-    // What the three cells held before, so a part-filled sheet is adjusted rather than added to twice.
-    const held = [template.pos, template.influencer, template.review].map((index) => heldAmount(cells[index]));
-    const heldTotal = held.some(Number.isNaN) ? NaN : round2(held.reduce((sum, value) => sum + value, 0));
-    if (Number.isNaN(wage) || Number.isNaN(heldTotal)) {
-      badWages.push(name);
-      return next;
+    let gross: number;
+    if (sums) {
+      // Total Gross = the paid columns the sheet has + the three bonuses just written.
+      const paid = [template.basic, template.bonus, template.holiday, template.travel].filter((index) => index > -1).map((index) => heldAmount(cells[index]));
+      if (paid.some(Number.isNaN)) {
+        badWages.push(name);
+        return next;
+      }
+      gross = round2(paid.reduce((sum, value) => sum + value, 0) + bonus.total);
+    } else {
+      // No Total Basic Pay to sum from: move the wages cell by the change in the three cells, so a part-filled sheet is adjusted, never added to twice.
+      const held = [template.pos, template.influencer, template.review].map((index) => heldAmount(cells[index]));
+      const heldTotal = held.some(Number.isNaN) ? NaN : round2(held.reduce((sum, value) => sum + value, 0));
+      if (Number.isNaN(wage) || Number.isNaN(heldTotal)) {
+        badWages.push(name);
+        return next;
+      }
+      gross = round2(wage - heldTotal + bonus.total);
     }
-    const gross = round2(wage - heldTotal + bonus.total);
     next[wagesIndex] = money(gross);
-    sumBefore += wage;
+    if (!Number.isNaN(wage)) sumBefore += wage;
     sumAfter += gross;
     return next;
   });
@@ -159,6 +184,7 @@ export function applyBonuses(table: CsvTable, nameColumn: string, wagesColumn: s
     : Array.from({ length: BONUS_COLUMNS.length + 1 }, (_, offset) => table.header.length + offset);
   return {
     mode: template ? "template" : "append",
+    grossFormula: template ? (sums ? "sum" : "delta") : null,
     header: template ? table.header : [...table.header, ...BONUS_COLUMNS, FINAL_WAGE_COLUMN],
     rows,
     matched: used.size,

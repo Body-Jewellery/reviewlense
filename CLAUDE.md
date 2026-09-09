@@ -71,6 +71,10 @@ paths that lose data or spend money. Add to it when you touch those.
   posted to the server. Every cell the step did not write comes back
   byte-identical. A sheet with Commission / Influencer / Review columns is filled
   in place (v0.3.1: those three cells plus the wages column, and a totals row
-  only if it provably equalled the column sum); any other sheet gets the bonus
+  only if it provably equalled the column sum). Total Gross is the SUM of the paid
+  columns - Total Basic Pay + Bonus + Commission + Influencer + Review + Total
+  Holiday Pay Gross + Travel Allowance (v0.3.4) - never the old Total Gross moved
+  by the bonus, because a row copied from another employee carries a stale one.
+  Salary and Statutory Sick Days are not added. Any other sheet gets the bonus
   columns appended. The CSV formula guard in `downloadCsv` is for public review
   text, not for that file.
