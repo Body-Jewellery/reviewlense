@@ -2,8 +2,8 @@ import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { sessionKey } from "./session-key";
 
-const SESSION_COOKIE = "reviewlens_google_session";
-const STATE_COOKIE = "reviewlens_google_state";
+const SESSION_COOKIE = "sentilense_google_session";
+const STATE_COOKIE = "sentilense_google_state";
 const SCOPE = "https://www.googleapis.com/auth/business.manage";
 
 

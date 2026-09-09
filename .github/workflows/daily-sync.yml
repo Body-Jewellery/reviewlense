@@ -33,7 +33,7 @@ jobs:
     steps:
       - name: Trigger sync
         env:
-          APP_URL: ${{ vars.REVIEWLENS_URL }}
+          APP_URL: ${{ vars.SENTILENSE_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           FULL: ${{ inputs.full }}
           FORCE: ${{ inputs.force }}
@@ -44,7 +44,7 @@ jobs:
             echo "::error::CRON_SECRET repository secret is not set"
             exit 1
           fi
-          base="${APP_URL:-https://reviewlens-production-be04.up.railway.app}/api/sync"
+          base="${APP_URL:-https://sentilense-production-be04.up.railway.app}/api/sync"
 
           params=""
           add() { [ -z "$params" ] && params="?$1" || params="$params&$1"; }

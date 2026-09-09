@@ -1,9 +1,9 @@
 @AGENTS.md
 
-# ReviewLens
+# Sentilense
 
 Internal review dashboard for Tish Lyon, a five-branch piercing studio. Live on
-Railway at `reviewlens-production-be04.up.railway.app`, deployed from `main`.
+Railway at `sentilense-production-be04.up.railway.app`, deployed from `main`.
 
 **Read `docs/PROJECT-STATE.md` before changing anything.** It records the
 decisions whose reasoning is not visible in the code — why syncs are

@@ -1,12 +1,12 @@
-# ReviewLens
+# Sentilense
 
-ReviewLens connects to the managed Tish Lyon Google Business Profile, discovers its five branches, loads paginated reviews ordered by latest update, extracts artist mentions, and classifies sentiment.
+Sentilense connects to the managed Tish Lyon Google Business Profile, discovers its five branches, loads paginated reviews ordered by latest update, extracts artist mentions, and classifies sentiment.
 
 ## Run locally
 
 1. Copy `.env.example` to `.env.local`.
 2. Create a Google Cloud OAuth **Web application** client.
-3. Enable three APIs: **My Business Account Management** (`mybusinessaccountmanagement.googleapis.com`), **My Business Business Information** (`mybusinessbusinessinformation.googleapis.com`), and **My Business API v4** (`mybusiness.googleapis.com`, serves the Reviews resource). The v4 library page is broken in the *new* Cloud Console UI — enable it from the **old** Console at `https://console.developers.google.com/apis/api/mybusiness.googleapis.com/overview` or via `gcloud services enable mybusiness.googleapis.com --project=reviewlense`. Request Business Profile API access if Google requires it.
+3. Enable three APIs: **My Business Account Management** (`mybusinessaccountmanagement.googleapis.com`), **My Business Business Information** (`mybusinessbusinessinformation.googleapis.com`), and **My Business API v4** (`mybusiness.googleapis.com`, serves the Reviews resource). The v4 library page is broken in the *new* Cloud Console UI — enable it from the **old** Console at `https://console.developers.google.com/apis/api/mybusiness.googleapis.com/overview` or via `gcloud services enable mybusiness.googleapis.com --project=sentilensee`. Request Business Profile API access if Google requires it.
 4. Add these values to `.env.local`:
 
 ```env
@@ -40,7 +40,7 @@ Use Railway variables for secrets. Never commit `.env.local` or paste credential
 
 ## Access control
 
-ReviewLens is a private workspace. Anyone opening the URL without a valid password session is sent to the sign-in page.
+Sentilense is a private workspace. Anyone opening the URL without a valid password session is sent to the sign-in page.
 
 - Admin accounts are listed in `ADMIN_EMAILS` (comma-separated) and seeded from `ADMIN_PASSWORD`, which must be set in the deployment environment. `ADMIN_PASSWORD` stays authoritative: changing it there changes the password on the next sign-in.
 - The admin clicks **Invite users** in the sidebar, sets an email + password, and that person can sign in.

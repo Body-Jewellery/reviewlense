@@ -1,4 +1,4 @@
-# ReviewLens — project state
+# Sentilense — project state
 
 Current as of **v0.1.0**, 28 August 2026. Read this before changing anything;
 it records decisions whose reasoning is not visible in the code.
@@ -6,7 +6,7 @@ it records decisions whose reasoning is not visible in the code.
 ## What it is
 
 Internal review dashboard for **Tish Lyon**, a five-branch piercing studio.
-Live at `reviewlens-production-be04.up.railway.app`, deployed from `main` on
+Live at `sentilense-production-be04.up.railway.app`, deployed from `main` on
 Railway. Next.js 16, plain CSS, no UI framework. Data is JSON files on a Railway
 volume at `/data` — no database.
 
@@ -161,5 +161,7 @@ identity has one home.
    what the default should be, not a guess.
 
 ## History
+
+- **09 Sep 2026 — renamed ReviewLens → Sentilense (v0.3.0).** Code, docs, cookies (`sentilense_user`, `sentilense_google_*`), localStorage keys, CSV filenames, the GitHub repo (`moose9200/Sentilense`, full history) and the local folder. Everyone signs in once more; per-browser theme and time-window preferences reset once. `docs/PROMPT-HISTORY.md` keeps the old name as a verbatim record. The Railway service (volume, variables) is unchanged; its generated domain still carries the old name until a new one is generated or a custom domain is added.
 
 `docs/PROMPT-HISTORY.md` — every instruction from the build, verbatim, in order.

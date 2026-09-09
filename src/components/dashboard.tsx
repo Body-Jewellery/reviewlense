@@ -55,10 +55,10 @@ type WindowState = { days: number; from: string; to: string };
 const windowOf = (days: number): WindowState => ({ days, from: "", to: "" });
 /** localStorage keys for the per-browser override of each panel's window. */
 const WINDOW_KEYS = {
-  pulse: "reviewlens-window",
-  artist: "reviewlens-artist-window",
-  rank: "reviewlens-rank-window",
-  feed: "reviewlens-feed-window",
+  pulse: "sentilense-window",
+  artist: "sentilense-artist-window",
+  rank: "sentilense-rank-window",
+  feed: "sentilense-feed-window",
 } as const;
 type WindowPanel = keyof typeof WINDOW_KEYS;
 const DAY_MS = 86400000;
@@ -631,7 +631,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      const savedTheme = window.localStorage.getItem("reviewlens-theme") as "light" | "dark" | null;
+      const savedTheme = window.localStorage.getItem("sentilense-theme") as "light" | "dark" | null;
       // Topics and the reward shortlist used to be read from localStorage here.
       // Both are workspace state - one manager's deleted topic or shortlisted
       // review has to be everyone's - so they come from /api/data now. Only the
@@ -667,7 +667,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
   useEffect(() => {
     if (!hydrated) return;
     document.documentElement.dataset.theme = theme;
-    window.localStorage.setItem("reviewlens-theme", theme);
+    window.localStorage.setItem("sentilense-theme", theme);
   }, [hydrated, theme]);
 
   useEffect(() => {
@@ -995,7 +995,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
         ];
       }),
     ];
-    downloadCsv(`reviewlens-reviews-${dayKeyFor(new Date())}.csv`, rows);
+    downloadCsv(`sentilense-reviews-${dayKeyFor(new Date())}.csv`, rows);
     setToast("CSV export downloaded.");
   }
 
@@ -1011,7 +1011,7 @@ export default function Dashboard({ user }: { user: AppUser }) {
         return [rankWindowLabel, row.artist, String(row.count), at(5), at(4), at(3), at(2), at(1)];
       }),
     ];
-    downloadCsv(`reviewlens-artist-mentions-${dayKeyFor(new Date())}.csv`, rows);
+    downloadCsv(`sentilense-artist-mentions-${dayKeyFor(new Date())}.csv`, rows);
     setToast(`Exported ${artistRanking.rows.length} artist${artistRanking.rows.length === 1 ? "" : "s"}.`);
   }
 
@@ -1518,7 +1518,7 @@ function describeRosterAction(action: string, name: string, into?: string) {
   return (
     <div className={`app-shell ${theme === "dark" ? "dark-mode" : ""}`}>
       <aside className="sidebar">
-        <div className="brand"><BrandMark /><span>ReviewLens</span></div>
+        <div className="brand"><BrandMark /><span>Sentilense</span></div>
         <div className="sidebar-label">Workspace</div>
         <nav>
           {/* Pay is admin business: members never see the entry, and every route behind it refuses them. */}
@@ -1538,7 +1538,7 @@ function describeRosterAction(action: string, name: string, into?: string) {
               <div className={`studio-row ${activeStudio === studio.name ? "selected" : ""}`} key={studio.name}>
                 <button onClick={() => { setActiveStudio(studio.name); setReviewPage(1); }} className="studio-item">
                   <span className={`studio-dot ${studio.tone}`} />{studio.name}
-                  <b title={held === onGoogle ? `${onGoogle} on Google, all of them held here` : `${held} held in ReviewLens of ${onGoogle} on Google`}>
+                  <b title={held === onGoogle ? `${onGoogle} on Google, all of them held here` : `${held} held in Sentilense of ${onGoogle} on Google`}>
                     {held === onGoogle ? onGoogle : <><em>{held}</em>/{onGoogle}</>}
                   </b>
                 </button>
@@ -1586,7 +1586,7 @@ function describeRosterAction(action: string, name: string, into?: string) {
         {liveMode && dataSource === "demo" && <section className="notice demo-banner"><span className="notice-icon">i</span><div><b>Demo data shown</b><p>These are sample reviews. Connect Google or configure Place IDs to load live Tish Lyon reviews.</p></div><button className="close-notice" onClick={() => setDataSource("")}>×</button></section>}
         {liveMode && dataSource === "places" && <section className="notice demo-banner"><span className="notice-icon">i</span><div><b>Live reviews via Google Places</b><p>Pulled from the Places API for the configured branch locations. Connect Google Business Profile for full management.</p></div><button className="close-notice" onClick={() => setDataSource("")}>×</button></section>}
 
-        {showConnect && <div className="modal-backdrop" role="dialog" aria-modal="true"><div className="connect-modal"><button className="modal-close" onClick={() => setShowConnect(false)}>×</button><div className="google-mark">G</div><h2>Connect Google Business Profile</h2><p>Sign in with the Google account that manages your verified studio locations. ReviewLens will request read-only Business Profile access.</p><div className="permission-list"><span>✓ Read verified locations</span><span>✓ Read location reviews</span><span>✓ Keep your workspace private</span></div><button className="google-button" onClick={connectGoogle}>Continue with Google <span>→</span></button><button className="cancel-button" onClick={() => setShowConnect(false)}>Cancel</button></div></div>}
+        {showConnect && <div className="modal-backdrop" role="dialog" aria-modal="true"><div className="connect-modal"><button className="modal-close" onClick={() => setShowConnect(false)}>×</button><div className="google-mark">G</div><h2>Connect Google Business Profile</h2><p>Sign in with the Google account that manages your verified studio locations. Sentilense will request read-only Business Profile access.</p><div className="permission-list"><span>✓ Read verified locations</span><span>✓ Read location reviews</span><span>✓ Keep your workspace private</span></div><button className="google-button" onClick={connectGoogle}>Continue with Google <span>→</span></button><button className="cancel-button" onClick={() => setShowConnect(false)}>Cancel</button></div></div>}
 
         {activeSection === "payroll" && user.role === "admin" ? <PayrollSection user={user} today={todayYmd} /> : <>
         <section className="metrics"><div className="metric-card"><span className="metric-label">Reviews monitored</span><strong>{scopedReviews.length}</strong><small className="neutral-stat">{liveMode ? (reviewList.length ? scopeLabel : "No reviews returned") : "Awaiting first sync"}</small></div><div className="metric-card rating-card"><span className="metric-label">Reviews by rating</span><div className="rating-rows">{ratingCounts.every((row) => row.count === 0) ? <div className="empty-state">{ratedReviews.length ? "No rated reviews in this view." : "No rated reviews yet."}</div> : ratingCounts.map((row) => <button key={row.stars} className={`rating-row ${activeRating === row.stars ? "active" : ""}`} onClick={() => { setActiveRating(activeRating === row.stars ? 0 : row.stars); setReviewPage(1); }} aria-label={`Show ${row.stars}-star reviews`} aria-pressed={activeRating === row.stars}><span className="rating-star">{row.stars}★</span><i><em style={{ width: `${(row.count / maxRatingCount) * 100}%` }} /></i><b>{row.count}</b></button>)}</div></div><div className="metric-card"><span className="metric-label">Avg. rating</span><strong>{ratedReviews.length ? (ratedReviews.reduce((sum, review) => sum + review.rating, 0) / ratedReviews.length).toFixed(1) : "—"} <small>{ratedReviews.length ? "/ 5" : ""}</small></strong><small className="neutral-stat">{liveMode ? scopeLabel : "Awaiting first sync"}</small></div><div className="metric-card"><span className="metric-label">Positive sentiment</span><strong>{scopedReviews.length ? `${Math.round(scopedReviews.filter((review) => review.sentiment === "Positive").length / scopedReviews.length * 100)}%` : "—"}</strong><small className="neutral-stat">{liveMode ? scopeLabel : "Awaiting first sync"}</small></div></section>

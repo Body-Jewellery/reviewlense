@@ -171,7 +171,7 @@ const FUNCTION_WORDS = new Set([
 /** Never a member of staff, however the grammar reads. */
 const NEVER_AN_ARTIST = new Set([
   // the venue every branch sits inside, and the business itself
-  "john", "lewis", "tish", "lyon", "reviewlens",
+  "john", "lewis", "tish", "lyon", "sentilense",
   // branches and their locations
   "oxford", "street", "liverpool", "bluewater", "trafford", "edinburgh", "manchester",
   "london", "dartford", "greenhithe", "stretford", "parkway", "quarter", "centre",

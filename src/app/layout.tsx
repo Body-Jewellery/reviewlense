@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ReviewLens | Tish Lyon review intelligence",
+  title: "Sentilense | Tish Lyon review intelligence",
   description: "Monitor Tish Lyon studio reviews, artist mentions, and guest sentiment.",
 };
 

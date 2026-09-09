@@ -659,7 +659,7 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(options.sameSite, "lax");
   assert.equal(options.path, "/");
   assert.ok(options.maxAge > 0);
-  assert.equal(APP_COOKIE, "reviewlens_user");
+  assert.equal(APP_COOKIE, "sentilense_user");
   assert.ok(MIN_PASSWORD_LENGTH >= 10);
 }
 
@@ -767,16 +767,16 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.ok(loginRetryAfterMs("never-typed@tishlyon.com", "192.0.2.7", t1) > 0, "one client spraying many accounts is throttled");
   assert.equal(loginRetryAfterMs("never-typed@tishlyon.com", "198.51.100.4", t1), 0, "and another client is unaffected");
 
-  const request = (headers: Record<string, string>) => new Request("http://reviewlens.test/api/auth/logout", { method: "POST", headers });
+  const request = (headers: Record<string, string>) => new Request("http://sentilense.test/api/auth/logout", { method: "POST", headers });
   assert.equal(clientIp(request({ "x-forwarded-for": "203.0.113.9, 70.41.3.18" })), "203.0.113.9", "the client is the first hop in x-forwarded-for");
   assert.equal(clientIp(request({})), "unknown", "and there is a documented fallback when no proxy set one");
 
   // CSRF. sameSite: "lax" covers the cross-site POST; it deliberately does not
   // cover a cross-site top-level GET, which is how /api/auth/google was
   // reachable from any page on the internet. That one sends no Origin at all.
-  assert.equal(isSameOrigin(request({ origin: "https://evil.example", host: "reviewlens.test" })), false, "a cross-origin POST is rejected");
-  assert.equal(isSameOrigin(request({ origin: "http://reviewlens.test", host: "reviewlens.test" })), true, "a same-origin POST is allowed");
-  assert.equal(isSameOrigin(request({ origin: "https://reviewlens.test", host: "internal:8080", "x-forwarded-host": "reviewlens.test" })), true, "behind a proxy the forwarded host is the real one");
+  assert.equal(isSameOrigin(request({ origin: "https://evil.example", host: "sentilense.test" })), false, "a cross-origin POST is rejected");
+  assert.equal(isSameOrigin(request({ origin: "http://sentilense.test", host: "sentilense.test" })), true, "a same-origin POST is allowed");
+  assert.equal(isSameOrigin(request({ origin: "https://sentilense.test", host: "internal:8080", "x-forwarded-host": "sentilense.test" })), true, "behind a proxy the forwarded host is the real one");
   assert.equal(isSameOrigin(request({ "sec-fetch-site": "cross-site" })), false, "a cross-site navigation carries no Origin, so Sec-Fetch-Site is the only signal");
   assert.equal(isSameOrigin(request({ "sec-fetch-site": "same-origin" })), true);
   assert.equal(isSameOrigin(request({ "sec-fetch-site": "none" })), true, "typed into the address bar is the user's own doing");

@@ -1,6 +1,6 @@
 {
-  "name": "reviewlens-app",
-  "version": "0.2.1",
+  "name": "sentilense-app",
+  "version": "0.3.0",
   "private": true,
   "engines": {
     "node": ">=20.9.0"

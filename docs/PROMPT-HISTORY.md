@@ -1,3 +1,5 @@
+> Renamed to **Sentilense** on 09 Sep 2026. Entries below predate the rename and keep the name they were written under.
+
 # Prompt history
 
 Every instruction given during the ReviewLens build, in order, verbatim.

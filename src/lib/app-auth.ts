@@ -5,7 +5,7 @@ import { cookies } from "next/headers";
 import { writeJson } from "./store";
 import { sessionKey } from "./session-key";
 
-export const APP_COOKIE = "reviewlens_user";
+export const APP_COOKIE = "sentilense_user";
 
 /** Admins pick member passwords by hand, so 6 was too short to be meaningful. */
 export const MIN_PASSWORD_LENGTH = 10;

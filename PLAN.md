@@ -339,7 +339,7 @@ name normalisation. None of those are the owner's to change.
 
 # Payroll calculation — v0.2.0 (09 Sep 2026)
 
-Spec and decisions: vault `work/active/apr/2026-09-09_payroll-in-reviewlens-spec.md`.
+Spec and decisions: vault `work/active/apr/2026-09-09_payroll-in-sentilense-spec.md`.
 Ported from the standalone `apr` repo (7930cda), which is archived once this ships.
 
 ## Acceptance (tick only with evidence)
@@ -349,7 +349,7 @@ Ported from the standalone `apr` repo (7930cda), which is archived once this shi
 - [x] Nav shows **Payroll calculation** at the top for an admin and not at all for a member (two screenshots); member `POST /api/payroll/calc` → 403 — admin nav = [£Payroll calculation, Overview, All reviews, Insights]; member nav = [Overview, All reviews, Insights]; member calc 403, mapping 403 (curl + in-page fetch); screenshots rl-pay-1440-results.png, rl-member-1440.png
 - [x] Roster round-trip keeps `shopifyNames`; `/api/payroll/mapping` moves a Shopify name between artists and onto the no-artist list in one write — selfcheck round-trip; curl: 10 decisions → 9 artists carry shopifyNames, noArtist ["Hannah Davis"]; unknown artist → 400 "Not on the roster: Ghost"
 - [x] Alias-aware suggestion: Izzy with alias "Isabelle" is offered for "Isabelle Barnes"; Hannah Rees / Hannah Davis stay undecided — selfcheck suggestMapping; UI Suggest filled 10 of 21 (Brooke, Fiona, Shannon, Yumi, Boo, Federica, Inka, Paige, Tyler, Valentina), Hannah pair left
-- [x] Against the local stub: May 2026 totals equal the CSV exports (2,683.93 / 81.15 / 19 five-star × rate) — curl POST /api/payroll/calc 2026-05-01..31: pos 2683.93, inf 81.15, 19 five-star × £5 = £95, total £2,860.08 after mapping (real ReviewLens May mentions, stubbed Shopify)
+- [x] Against the local stub: May 2026 totals equal the CSV exports (2,683.93 / 81.15 / 19 five-star × rate) — curl POST /api/payroll/calc 2026-05-01..31: pos 2683.93, inf 81.15, 19 five-star × £5 = £95, total £2,860.08 after mapping (real Sentilense May mentions, stubbed Shopify)
 - [x] Payroll step in the browser: rows in = rows out, originals byte-identical, unreadable wage left blank — 6-row sample: Rees, Hannah 1,500.00 → 1690.88 (Aug five-star ×1), Brooke 1400 → 1587.80, Broken Wage → blank; screenshot rl-pay-1440-csv.png
 - [x] Screenshots: 1440 and 390 px, light and dark, empty state and populated; no page-level horizontal overflow; every control ≥ 44 px at 390 — rl-pay-1440-ready/results/whoiswho/csv/dark.png, rl-pay-390-*.png; headed MCP window floors at ~520 CSS px, so 390 was measured with the layout forced to 390: widest non-table element right edge 374, tables scroll inside 325 px boxes, 0 of 43 controls under 44 px; page scrollWidth = clientWidth at 500
 - [x] `GET /api/mentions` removed (no consumer; OWASP API9:2023 retirement) — route deleted; build route table has no /api/mentions; curl → 404; selfcheck asserts the file is gone
@@ -365,3 +365,15 @@ Ported from the standalone `apr` repo (7930cda), which is archived once this shi
 | 09 Sep | curl as member | POST /api/payroll/calc 403; POST /api/payroll/mapping 403; admin GET /api/mentions 404 |
 | 09 Sep | Playwright, admin 1440 light + dark, mobile light + dark, member 1440 | nav order verified; Suggest filled 10, Save → "Saved to the roster", recalculated 68 five-star / £340 / £3,105.08 for Aug 2026; CSV step applied; screenshots in scratchpad/evidence/rl-*.png |
 | 09 Sep | Mobile measurements (layout forced to 390 px; window floor ~520) | section 358 px, max right edge 374 px, tables scroll inside 325 px boxes, 0/43 controls under 44 px; before the CSS fix the page scrolled to 977 px — fixed with `grid-template-columns: minmax(0, 1fr)` + `min-width: 0` |
+
+---
+
+# Rename ReviewLens → Sentilense — v0.3.0 (09 Sep 2026)
+
+- [x] Every tracked text file renamed by script (43 occurrences, 16 files); `docs/PROMPT-HISTORY.md` left verbatim with a banner; prompt files renamed — `git grep -il reviewlens` lists only PROMPT-HISTORY.md
+- [x] Cookies `sentilense_user`, `sentilense_google_session`, `sentilense_google_state`; localStorage keys `sentilense-*`; CSV filenames `sentilense-*.csv`; package `sentilense-app` 0.3.0
+- [x] Gate after rename: tsc 0 · eslint 0 · selfcheck OK · build 0; local `/login` title "Sentilense | Tish Lyon review intelligence"
+- [x] New private repo https://github.com/moose9200/Sentilense with full history (all branches and tags); old repo kept until Railway's source is switched
+- [x] New repo: variable `SENTILENSE_URL` (current Railway domain), secret `CRON_SECRET` rotated (value in wallet; Railway needs the same value)
+- [ ] Railway: project/service renamed, source switched to `moose9200/Sentilense`, `CRON_SECRET` updated to the rotated value — Hemant, in the dashboard
+- [ ] Old repo `moose9200/ReviewLens` archived after the Railway switch (archiving disables its daily-sync workflow)
