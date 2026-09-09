@@ -64,5 +64,9 @@ paths that lose data or spend money. Add to it when you touch those.
   releasing a new app version in the Dev Dashboard does NOT push new scopes to
   the store - the app has to be installed again.
 - The payroll CSV is parsed and rebuilt in the browser. Nothing about it may be
-  posted to the server, and its cells are written back byte-identical: the CSV
-  formula guard in `downloadCsv` is for public review text, not for that file.
+  posted to the server. Every cell the step did not write comes back
+  byte-identical. A sheet with Commission / Influencer / Review columns is filled
+  in place (v0.3.1: those three cells plus the wages column, and a totals row
+  only if it provably equalled the column sum); any other sheet gets the bonus
+  columns appended. The CSV formula guard in `downloadCsv` is for public review
+  text, not for that file.

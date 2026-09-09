@@ -676,4 +676,7 @@ div.pay-warnings { padding-left: 14px; }
   .pay-calc { margin-left: 0; width: 100%; }
   .pay-actions button { width: 100%; }
   .pay-field input, .pay-field select, .pay-table select, .pay-section .primary-button, .pay-section .secondary-button, .pay-section .window-option, .pay-section .date-trigger { min-height: 44px; }
+  /* Four nav items (admins see Payroll calculation) ran to 412px on a 390px phone and scrolled the whole page sideways; a second row is the honest fix. */
+  .sidebar nav { flex-wrap: wrap; gap: 2px 4px; }
+  .sidebar nav .nav-item { width: auto; margin-bottom: 0; }
 }

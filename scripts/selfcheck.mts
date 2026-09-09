@@ -1929,6 +1929,42 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(parseWage("£1,500.00"), 1500);
   assert.ok(Number.isNaN(parseWage("n/a")));
 
+  // Template mode: the owner's payroll sheet already carries Commission,
+  // Influencer and Review columns (09 Sep 2026). They are filled in place, the
+  // wages column moves by the same amount, nothing is appended, and a totals row
+  // is only rewritten when it provably equalled the column sum.
+  const TEMPLATE_HEADER = ["Emp No", "Name", "Rate", "Total Basic Pay", "Bonus", "Commission", "Influencer", "Review", "Total Gross", "Notes (Payrise, sick pay dates, starter/leaver, other)"];
+  const template = {
+    header: TEMPLATE_HEADER,
+    rows: [
+      ["43", "Hannah Rees", "£13.50", "1,500.00", "", "", "", "", "1500.00", "starter"],
+      ["44", "MIA GEORGIOU", "£12.00", "1,200.00", "", "5.00", "", "", "1205.00", ""],
+      ["45", "Someone Else", "£11.00", "900.00", "", "", "", "", "900.00", ""],
+      ["46", "Tyler Serjeant", "£11.00", "n/a", "", "", "", "", "n/a", ""],
+      ["", "", "", "", "", "", "", "", "3605.00", ""],
+    ],
+  };
+  const filled = applyBonuses(template, "Name", "Total Gross", bonuses);
+  assert.equal(filled.mode, "template");
+  assert.deepEqual(filled.header, TEMPLATE_HEADER, "nothing is appended when the sheet has the three columns");
+  assert.deepEqual(filled.rows[0], ["43", "Hannah Rees", "£13.50", "1,500.00", "", "156.43", "29.45", "30.00", "1715.88", "starter"], "POS 1% -> Commission, Influencer 1% -> Influencer, Review bonus -> Review, Total Gross up by the total");
+  assert.deepEqual(filled.rows[1], ["44", "MIA GEORGIOU", "£12.00", "1,200.00", "", "154.39", "0.00", "0.00", "1354.39", ""], "a pre-filled commission is replaced, never added twice: 1205 - 5 + 154.39");
+  assert.deepEqual(filled.rows[2], template.rows[2], "a payroll row with no bonus is left byte-identical");
+  assert.deepEqual(filled.rows[3], ["46", "Tyler Serjeant", "£11.00", "n/a", "", "6.96", "0.00", "0.00", "n/a", ""], "an unreadable wage still gets its bonus cells, and the wage cell is left alone");
+  assert.deepEqual(filled.badWages, ["Tyler Serjeant"]);
+  assert.deepEqual(filled.rows[4], ["", "", "", "", "", "", "", "", "3970.27", ""], "the totals row equalled the column sum before, so it is the new sum after: 1715.88 + 1354.39 + 900");
+  assert.equal(filled.footerUpdated, true);
+  assert.deepEqual(filled.changedColumns, [5, 6, 7, 8], "only the three bonus columns and the wages column are ever written");
+  assert.equal(filled.matched, 3);
+  assert.deepEqual(filled.unmatchedPayroll, ["Someone Else", ""]);
+  const staleFooter = applyBonuses({ header: TEMPLATE_HEADER, rows: [template.rows[0], ["", "", "", "", "", "", "", "", "9999.00", ""]] }, "Name", "Total Gross", bonuses);
+  assert.deepEqual(staleFooter.rows[1], ["", "", "", "", "", "", "", "", "9999.00", ""], "a totals row that did not equal the sum is not guessed at");
+  assert.equal(staleFooter.footerUpdated, false);
+  const looseHeader = applyBonuses({ header: ["Name", " commission ", "INFLUENCER", "Review\n", "Total Gross"], rows: [["Hannah Rees", "", "", "", "100"]] }, "Name", "Total Gross", bonuses);
+  assert.equal(looseHeader.mode, "template", "column names match ignoring case and surrounding whitespace");
+  assert.deepEqual(looseHeader.rows[0], ["Hannah Rees", "156.43", "29.45", "30.00", "315.88"]);
+  assert.equal(out.mode, "append", "a sheet without the three columns keeps the appended-columns behaviour");
+
   // The ShopifyQL that is sent, and the response shapes accepted.
   assert.equal(
     posNetSalesQuery("2026-05-01", "2026-05-31"),

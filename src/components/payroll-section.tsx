@@ -6,7 +6,7 @@ import type { BonusResult, BonusRow } from "@/lib/bonus";
 import { suggestMapping } from "@/lib/bonus";
 import { parseCsv, toCsv } from "@/lib/csv";
 import type { CsvTable } from "@/lib/csv";
-import { applyBonuses } from "@/lib/payroll";
+import { applyBonuses, templateColumns } from "@/lib/payroll";
 import type { PayrollOutput } from "@/lib/payroll";
 import type { PayrollSettings } from "@/lib/settings";
 import { downloadCsv, downloadText } from "@/lib/download";
@@ -22,7 +22,8 @@ import DateField from "@/components/date-field";
  * 1% + 1% + rate-per-review per staff member. Who is who lives on the roster:
  * each artist can carry the Shopify spelling of their name, and anyone who is
  * not an artist goes on a no-artist list. Step 2 takes the payroll CSV, in the
- * browser, and appends the bonus columns and a Final wage column.
+ * browser, and either fills its Commission / Influencer / Review columns in
+ * place (the owner's sheet) or appends the bonus columns and a Final wage.
  */
 
 type RosterArtistLite = { name: string; aliases: string[]; shopifyNames?: string[] };
@@ -208,9 +209,11 @@ export default function PayrollSection({ user, today }: { user: AppUser; today: 
     const table = parseCsv(await picked.text());
     if (!table.header.length || !table.rows.length) return setFileError("No rows found. The first line must be the column headings.");
     setFile({ name: picked.name, table });
-    const pick = (remembered: string, pattern: RegExp) => (table.header.includes(remembered) ? remembered : table.header.find((heading) => pattern.test(heading)) || "");
-    setNameColumn(pick(payroll?.columns.name ?? "", /name|employee|staff/i));
-    setWagesColumn(pick(payroll?.columns.wages ?? "", /net\s*pay|take\s*home|pay|wage|salary/i));
+    // Patterns are tried in order, each over the whole header: "Total Gross" must win over "Total Basic Pay" wherever the columns sit.
+    const pick = (remembered: string, ...patterns: RegExp[]) =>
+      table.header.includes(remembered) ? remembered : patterns.map((pattern) => table.header.find((heading) => pattern.test(heading))).find(Boolean) || "";
+    setNameColumn(pick(payroll?.columns.name ?? "", /^\s*name\s*$/i, /name|employee|staff/i));
+    setWagesColumn(pick(payroll?.columns.wages ?? "", /total\s*gross/i, /net\s*pay|take\s*home|pay|wage|salary/i));
   }
 
   const output = useMemo<{ result: PayrollOutput | null; error: string }>(() => {
@@ -377,7 +380,11 @@ export default function PayrollSection({ user, today }: { user: AppUser; today: 
 
       <div className={`pay-card ${calc ? "" : "dimmed"}`}>
         <div className="pay-step"><span className="pay-no">3</span><h3>Add the bonuses to the payroll CSV</h3></div>
-        <p className="pay-hint">The file is read here in your browser and never uploaded. Every original column is kept; the bonus columns and a <b>Final wage</b> column are appended.</p>
+        {file && templateColumns(file.table.header) ? (
+          <p className="pay-hint">The file is read here in your browser and never uploaded. It already has <b>Commission</b>, <b>Influencer</b> and <b>Review</b> columns, so they are filled in place (POS 1% → Commission, Influencer 1% → Influencer, Review bonus → Review) and the wages column moves by the same amount. Nothing is appended; every other cell is left exactly as it was.</p>
+        ) : (
+          <p className="pay-hint">The file is read here in your browser and never uploaded. Every original column is kept; the bonus columns and a <b>Final wage</b> column are appended. A sheet that already has Commission, Influencer and Review columns is filled in place instead.</p>
+        )}
         <label className="pay-file">
           <input type="file" accept=".csv,text/csv" disabled={!calc} onChange={(event) => onPayrollFile(event.target.files?.[0])} />
           <span>{file ? file.name : calc ? "Choose the payroll CSV…" : "Calculate first"}</span>
@@ -408,19 +415,20 @@ export default function PayrollSection({ user, today }: { user: AppUser; today: 
                   <span className={output.result.missing.length ? "topic pay-bad-chip" : "topic"}>{output.result.missing.length} with a bonus but no payroll row</span>
                   <span className="topic">{output.result.unmatchedPayroll.length} payroll rows with no bonus</span>
                   {output.result.badWages.length > 0 && <span className="topic pay-bad-chip">{output.result.badWages.length} unreadable wage cells</span>}
+                  {output.result.footerUpdated && <span className="topic">totals row updated</span>}
                 </div>
                 {output.result.missing.length > 0 && (
                   <ul className="pay-warnings"><li><b>Not in the payroll file, so their bonus is not applied:</b> {output.result.missing.join(", ")}. Check the spelling in the payroll file, or the mapping above.</li></ul>
                 )}
                 {output.result.badWages.length > 0 && (
-                  <ul className="pay-warnings"><li><b>Wage cell not a number, final wage left blank:</b> {output.result.badWages.join(", ")}.</li></ul>
+                  <ul className="pay-warnings"><li><b>{output.result.mode === "template" ? "Wage cell not a number, left as it was (bonus cells still filled):" : "Wage cell not a number, final wage left blank:"}</b> {output.result.badWages.join(", ")}.</li></ul>
                 )}
                 <div className="pay-table-wrap">
                   <table className="pay-table compact">
                     <thead><tr>{output.result.header.map((heading, index) => <th key={`${heading}-${index}`}>{heading}</th>)}</tr></thead>
                     <tbody>
                       {output.result.rows.slice(0, 6).map((cells, rowIndex) => (
-                        <tr key={rowIndex}>{cells.map((cell, index) => <td key={index} className={index >= file.table.header.length ? "num added" : ""}>{cell}</td>)}</tr>
+                        <tr key={rowIndex}>{cells.map((cell, index) => <td key={index} className={output.result!.changedColumns.includes(index) ? "num added" : ""}>{cell}</td>)}</tr>
                       ))}
                     </tbody>
                   </table>
