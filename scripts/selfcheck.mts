@@ -1952,4 +1952,18 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.equal(fs.existsSync(new URL("../src/app/api/mentions/route.ts", import.meta.url)), false, "GET /api/mentions retired: no consumer once mentions are counted in-process (OWASP API9:2023)");
 }
 
+// --- who may sync (v0.2.1) --------------------------------------------------
+// The owner opened Sync now to every member on 09 Sep 2026. Pinned at source
+// level, like the location-merge check above, because the gate lives in a route
+// handler that the self-check cannot call without a running server.
+{
+  const sync = fs.readFileSync(new URL("../src/app/api/sync/route.ts", import.meta.url), "utf8");
+  assert.ok(sync.includes('if (cron !== "ok" && !user)'), "a session or the cron secret is enough to sync");
+  assert.ok(!sync.includes('user?.role !== "admin"'), "no admin-only gate is left on the sync route");
+  assert.ok(!sync.includes("memberRefresh"), "the branch-only carve-out for members is gone");
+  // The money guards are still there - opening the button must not have removed them.
+  assert.ok(sync.includes("checkGate("), "the budget/pause/interval gate is still consulted");
+  assert.ok(sync.includes("paidRunInFlight"), "one paid run at a time still holds");
+}
+
 console.log("selfcheck OK");

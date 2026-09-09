@@ -31,6 +31,14 @@ stored data with a weaker source.
 
 ## Decisions that are not obvious from the code
 
+- **Any member may sync (v0.2.1, 09 Sep 2026).** Owner's instruction: "I want
+  all the users to be able to sync reviews, not just the admin". Before, humans
+  needed the admin role and members could only issue the single-branch Refresh
+  replies. The money guards did not move: SYNC_PAUSED, the monthly review
+  budget, the projected-size gate and the one-paid-run lock are server side and
+  apply to admins, members and the cron job alike. Members see a plain "bills
+  Apify per review" note in the footer; the cost figures stay admin-only.
+
 - **Syncs are incremental.** A routine sync asks Apify only for reviews newer
   than the last successful run, minus a 48h overlap. Apify bills per row
   returned, so asking for the full history every time was the entire cost

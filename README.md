@@ -45,4 +45,5 @@ ReviewLens is a private workspace. Anyone opening the URL without a valid passwo
 - Admin accounts are listed in `ADMIN_EMAILS` (comma-separated) and seeded from `ADMIN_PASSWORD`, which must be set in the deployment environment. `ADMIN_PASSWORD` stays authoritative: changing it there changes the password on the next sign-in.
 - The admin clicks **Invite users** in the sidebar, sets an email + password, and that person can sign in.
 - Only the admin can add/remove invited users; everyone else sees the shared, synced data.
+- Any signed-in member can run **Sync now** and **Refresh replies** (since v0.2.1). Both bill Apify per review returned; the server-side guards - pause switch, monthly review budget, projected-size gate, one paid run at a time - apply to every caller alike.
 - Persisted state (synced reviews + user list) lives in `DATA_DIR` (Railway: attach a volume at `/data` and set `DATA_DIR=/data`).

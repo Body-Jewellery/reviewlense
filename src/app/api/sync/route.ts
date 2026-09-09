@@ -235,29 +235,26 @@ async function fetchBusinessProfile(accessToken: string) {
 export async function POST(request: Request) {
   const params = new URL(request.url).searchParams;
   const cron = cronAuth(request);
-  // Sync spends money and rewrites the shared dataset, so humans need the admin
-  // role, not just a session. The cron secret stands in for an admin.
-  // A named single branch is what "Refresh replies" issues, and the owner asked
-  // for that to be every member's button, not just an admin's. It still spends
-  // money, so the guards that matter are unchanged and server side: the monthly
-  // review budget, SYNC_PAUSED, and the projected-size gate. What a member
-  // cannot do is issue the un-branched request, whose ceiling is the backfill
-  // cap times every branch.
+  // Any signed-in member may sync - the owner's decision, 09 Sep 2026: "I want
+  // all the users to be able to sync reviews, not just the admin". Until then
+  // humans needed the admin role and a member could only issue the single-branch
+  // "Refresh replies" request. Sync still spends money, so the guards that
+  // matter are unchanged and server side: SYNC_PAUSED, the monthly review
+  // budget, the projected-size gate, and one paid run at a time. The cron
+  // secret stands in for a session on the scheduled job.
   const user = await appUser();
-  const memberRefresh = Boolean(user) && Boolean(params.get("branch"));
-  if (cron !== "ok" && user?.role !== "admin" && !memberRefresh) {
+  if (cron !== "ok" && !user) {
     const error = cron === "unconfigured"
       ? "Scheduled sync is not configured: CRON_SECRET is unset on the server."
       : cron === "mismatch"
         ? "x-cron-secret does not match the server's CRON_SECRET."
-        : "Admin access required.";
-    return NextResponse.json({ error, cronAuth: cron }, { status: cron === "absent" ? 403 : 401 });
+        : "Sign in required.";
+    return NextResponse.json({ error, cronAuth: cron }, { status: 401 });
   }
 
   // ?full=1 backfills complete review history; the default keeps daily syncs cheap.
   // ?branch=Liverpool limits a backfill to one branch so a big pull stays inside
   // the platform request timeout. Backfill each branch in its own call.
-  // `params` is read at the top, because the auth check needs `branch`.
   const full = params.get("full") === "1";
   const branch = params.get("branch") || undefined;
 
