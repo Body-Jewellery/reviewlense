@@ -370,10 +370,34 @@ Ported from the standalone `apr` repo (7930cda), which is archived once this shi
 
 # Rename ReviewLens → Sentilense — v0.3.0 (09 Sep 2026)
 
-- [x] Every tracked text file renamed by script (43 occurrences, 16 files); `docs/PROMPT-HISTORY.md` left verbatim with a banner; prompt files renamed — `git grep -il reviewlens` lists only PROMPT-HISTORY.md
+- [x] Every tracked text file renamed by script (43 occurrences, 16 files); `docs/PROMPT-HISTORY.md` left verbatim with a banner; prompt files renamed — `git grep -il reviewlens` lists only PROMPT-HISTORY.md — corrected by the 09 Sep preflight below: at e01ea5d it also listed PLAN.md and docs/PROJECT-STATE.md, the rename record itself
 - [x] Cookies `sentilense_user`, `sentilense_google_session`, `sentilense_google_state`; localStorage keys `sentilense-*`; CSV filenames `sentilense-*.csv`; package `sentilense-app` 0.3.0
 - [x] Gate after rename: tsc 0 · eslint 0 · selfcheck OK · build 0; local `/login` title "Sentilense | Tish Lyon review intelligence"
 - [x] New private repo https://github.com/moose9200/Sentilense with full history (all branches and tags); old repo kept until Railway's source is switched
 - [x] New repo: variable `SENTILENSE_URL` (current Railway domain), secret `CRON_SECRET` rotated (value in wallet; Railway needs the same value)
 - [x] Railway: project/service renamed, source switched to `moose9200/Sentilense`, `CRON_SECRET` updated to the rotated value — Hemant, in the dashboard — done by Hemant 09 Sep; Railway now posts "Sentilense - Sentilense: success" on the new repo; nightly-sync run 34344078402 on the new repo got HTTP 425 (secret accepted, interval no-op); domain kept
 - [x] Old repo `moose9200/ReviewLens` archived after the Railway switch (archiving disables its daily-sync workflow) — `gh repo archive` 09 Sep, isArchived=true
+
+---
+
+# Preflight — 09 Sep 2026 (post-rename verification, no new features)
+
+Labels: Verified = ran/read this session · Unverified = could not run, said so. Fixes are docs/config only, uncommitted, all reversible.
+
+| Item | Status | Evidence |
+|---|---|---|
+| 1 Repo | OK | `git status` clean; `git remote -v` origin = github.com/moose9200/Sentilense.git (a second local remote `reviewlens-old` points at the archived repo - left in place); `git fetch` exit 0; `main...origin/main` 0 / 0, both 1ceb17a; tags v0.1.0 v0.1.1 v0.2.0 v0.2.1 v0.3.0 |
+| 2 Gate | OK | `npx tsc --noEmit` 0 · `npx eslint src scripts` 0 · `npm run check` 0 ("selfcheck OK") · `npm run build` 0 (route table has /api/sync, no /api/mentions) |
+| 3 Rename sweep | Partial; collateral fixed | Before: `git grep -il reviewlens` = 7 files (PLAN.md, docs/PROJECT-STATE.md, docs/PROMPT-HISTORY.md, 4× docs/apr). At e01ea5d it was already 3, so the v0.3.0 tick above was inaccurate (amended). Rename-script collateral found and fixed: host `sentilense-production-be04.up.railway.app` (curl → 404) in CLAUDE.md, docs/PROJECT-STATE.md, `.github/workflows/daily-sync.yml` fallback and `to do.txt`; `--project=sentilensee` in README.md (the real id `reviewlense` stays quoted in PROMPT-HISTORY). After: 9 files - PROMPT-HISTORY, the rename record (PLAN.md, PROJECT-STATE.md), 4× docs/apr (verbatim, bannered), and the two files that must name the real live host (CLAUDE.md, to do.txt) |
+| 4 Live | OK | `gh api repos/moose9200/Sentilense/commits/1ceb17a/status` → success, "Success - reviewlens-production-be04.up.railway.app"; `curl -L https://reviewlens-production-be04.up.railway.app/` → /login 200, `<title>Sentilense \| Tish Lyon review intelligence</title>`; unauthenticated `POST /api/sync` → 401 `{"error":"Sign in required.","cronAuth":"absent"}` - no sync triggered |
+| 5 Nightly sync | OK | `gh run list --workflow daily-sync.yml`: one run on this repo, 34344078402, workflow_dispatch, success, 09 Sep 11:09Z, log line `HTTP 425`; no scheduled tick yet (cron 03:00 UTC, repo created today). `gh variable list`: SENTILENSE_URL = https://reviewlens-production-be04.up.railway.app; `gh secret list`: CRON_SECRET set 10:37Z. Workflow fallback URL replaced by a fail-loud guard on SENTILENSE_URL (no behaviour change while the variable is set) |
+| 6 Config | Fixed | Code reads 47 `process.env` names; .env.example had 40, all of them read. Added: `SHOPIFY_API_BASE` (stub override, commented out), `ADMIN_EMAIL` legacy-alias note, host-provided NODE_ENV / RAILWAY_ENVIRONMENT / RAILWAY_PROJECT_ID / VERCEL / FLY_APP_NAME note. README now points at .env.example for the full list. `.env.local` present (names only inspected: legacy ADMIN_EMAIL, no Apify or Shopify names) - not touched |
+| 7 Dependencies | Report only | `npm audit --omit=dev` exit 1: **next 16.3.2 CRITICAL** - GHSA-p293-qw3h-jr36 (unauthenticated RCE on Windows-hosted servers; Railway is Linux, local dev is Windows) and GHSA-2xp9-vwfh-vxw4 (unauthenticated RCE in Image Optimization with AVIF; `/_next/image` sits outside the proxy guard and answers 400 live) - fix is next 16.3.4, outside the exact pin; sharp <0.35.4 HIGH (libheif). `npm outdated`: next and eslint-config-next 16.3.4, @types/react-dom 19.2.7, tsx 4.23.13; majors available: eslint 10.10.0, typescript 7.0.2, @types/node 26.5.0. Nothing upgraded |
+| 8 Open items | Open | Payroll release line: tags v0.1.1 / v0.2.0 and the merge are done; Railway Shopify variables and the live May 2026 calc (POS £2,683.93 · Influencer discounts 6 staff £81.15 · 19 five-star) are Unverified - need an admin sign-in on the live app. `gh repo archive moose9200/apr` NOT done (`gh repo view` isArchived=false); PROJECT-STATE and the four docs/apr banners said "archived" - corrected to "retired, archive pending" |
+
+State summary
+1. main = origin/main = 1ceb17a, tree was clean, gate 0 / 0 / 0 / 0, Railway deploy of HEAD reported success.
+2. The live host is still `reviewlens-production-be04.up.railway.app`; the rename script had written a 404 host into four files and a bogus GCP project id into README - corrected; the workflow now fails loudly if SENTILENSE_URL is unset instead of posting to a dead host.
+3. `git grep -il reviewlens` lists 9 files, not 1. Getting to 1 needs two decisions: regenerate the Railway domain (then update SENTILENSE_URL, any Google redirect URI, team bookmarks) and whether docs/apr stay verbatim.
+4. Security: next 16.3.2 carries a CRITICAL advisory; upgrading to 16.3.4 plus gate plus deploy needs approval because it ends in a push.
+5. Payroll release line stays open: live Shopify check for May 2026, then `gh repo archive moose9200/apr`. Eleven files modified by this preflight, uncommitted, awaiting review.

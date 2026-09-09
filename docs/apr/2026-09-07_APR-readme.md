@@ -1,4 +1,4 @@
-> **Historical.** README of the standalone APR tool. Copied verbatim into Sentilense on 09 Sep 2026 so the reasoning travels with the code; the standalone `apr` repo is archived. Mentions of "ReviewLens" are the name at the time.
+> **Historical.** README of the standalone APR tool. Copied verbatim into Sentilense on 09 Sep 2026 so the reasoning travels with the code; the standalone `apr` repo is retired (GitHub archive pending, see PLAN.md). Mentions of "ReviewLens" are the name at the time.
 
 # APR — Artist Payroll Rewards
 

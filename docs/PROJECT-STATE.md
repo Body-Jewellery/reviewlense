@@ -1,12 +1,13 @@
 # Sentilense — project state
 
-Current as of **v0.1.0**, 28 August 2026. Read this before changing anything;
+Current as of **v0.3.0**, 09 September 2026. Read this before changing anything;
 it records decisions whose reasoning is not visible in the code.
 
 ## What it is
 
 Internal review dashboard for **Tish Lyon**, a five-branch piercing studio.
-Live at `sentilense-production-be04.up.railway.app`, deployed from `main` on
+Live at `reviewlens-production-be04.up.railway.app` (generated domain, predates the
+rename), deployed from `main` on
 Railway. Next.js 16, plain CSS, no UI framework. Data is JSON files on a Railway
 volume at `/data` — no database.
 
@@ -121,7 +122,7 @@ An admin-only section, first in the sidebar. For one inclusive London date
 range it pays each Shopify staff member 1% of POS net sales + 1% of the
 `influencer100` discounts they gave + a rate per five-star review naming their
 roster artist, then appends those columns and a **Final wage** to the payroll
-CSV. It started as a separate app (`apr`, archived) and was folded in so that
+CSV. It started as a separate app (`apr`, retired; GitHub archive pending the live payroll check) and was folded in so that
 identity has one home. Its spec, preflight ledger and README, and the spec for
 the port, are kept verbatim under `docs/apr/`; every instruction given for it is
 in `docs/PROMPT-HISTORY.md` Part 2.

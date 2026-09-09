@@ -44,7 +44,11 @@ jobs:
             echo "::error::CRON_SECRET repository secret is not set"
             exit 1
           fi
-          base="${APP_URL:-https://sentilense-production-be04.up.railway.app}/api/sync"
+          if [ -z "${APP_URL:-}" ]; then
+            echo "::error::SENTILENSE_URL repository variable is not set"
+            exit 1
+          fi
+          base="${APP_URL}/api/sync"
 
           params=""
           add() { [ -z "$params" ] && params="?$1" || params="$params&$1"; }

@@ -1,4 +1,4 @@
-> **Historical.** Spec and plan for folding APR into this app as the admin-only Payroll calculation section, with Hemant's decisions of 09 Sep 2026. Copied verbatim into Sentilense on 09 Sep 2026 so the reasoning travels with the code; the standalone `apr` repo is archived. Mentions of "ReviewLens" are the name at the time.
+> **Historical.** Spec and plan for folding APR into this app as the admin-only Payroll calculation section, with Hemant's decisions of 09 Sep 2026. Copied verbatim into Sentilense on 09 Sep 2026 so the reasoning travels with the code; the standalone `apr` repo is retired (GitHub archive pending, see PLAN.md). Mentions of "ReviewLens" are the name at the time.
 
 ---
 title: Payroll calculation inside ReviewLens — spec and plan

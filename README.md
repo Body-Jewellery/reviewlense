@@ -4,9 +4,9 @@ Sentilense connects to the managed Tish Lyon Google Business Profile, discovers 
 
 ## Run locally
 
-1. Copy `.env.example` to `.env.local`.
+1. Copy `.env.example` to `.env.local`. It documents every variable the app reads, with defaults: sign-in, the Apify source and its cost controls, the scheduled sync, the Shopify payroll section.
 2. Create a Google Cloud OAuth **Web application** client.
-3. Enable three APIs: **My Business Account Management** (`mybusinessaccountmanagement.googleapis.com`), **My Business Business Information** (`mybusinessbusinessinformation.googleapis.com`), and **My Business API v4** (`mybusiness.googleapis.com`, serves the Reviews resource). The v4 library page is broken in the *new* Cloud Console UI — enable it from the **old** Console at `https://console.developers.google.com/apis/api/mybusiness.googleapis.com/overview` or via `gcloud services enable mybusiness.googleapis.com --project=sentilensee`. Request Business Profile API access if Google requires it.
+3. Enable three APIs: **My Business Account Management** (`mybusinessaccountmanagement.googleapis.com`), **My Business Business Information** (`mybusinessbusinessinformation.googleapis.com`), and **My Business API v4** (`mybusiness.googleapis.com`, serves the Reviews resource). The v4 library page is broken in the *new* Cloud Console UI — enable it from the **old** Console at `https://console.developers.google.com/apis/api/mybusiness.googleapis.com/overview` or via `gcloud services enable mybusiness.googleapis.com --project=<your-gcp-project-id>` (the id used in Aug 2026 is quoted in `docs/PROMPT-HISTORY.md`, first Google setup entry). Request Business Profile API access if Google requires it.
 4. Add these values to `.env.local`:
 
 ```env
