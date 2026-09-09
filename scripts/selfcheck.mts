@@ -1908,6 +1908,11 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.deepEqual(parseCsvRows(toCsv([table.header, ...table.rows])), [table.header, ...table.rows], "the round trip is lossless");
   assert.equal(csvCell('a "b"'), '"a ""b"""');
   assert.equal(toCsv([["a", "b"]]), "a,b\r\n", "CRLF, the payroll-tool dialect");
+  // Downloads carry the UTF-8 byte-order mark, or Excel on Windows shows "£" as "Â£" (first real payroll export, 09 Sep 2026).
+  const { withBom } = await import("../src/lib/download");
+  assert.equal(withBom("a,b"), "\uFEFFa,b", "the mark is added once");
+  assert.equal(withBom("\uFEFFa,b"), "\uFEFFa,b", "and never doubled");
+  assert.deepEqual(parseCsvRows(withBom(toCsv([["Rate"], ["£13.50"]]))), [["Rate"], ["£13.50"]], "a downloaded file re-uploads clean: the mark is stripped and the £ survives");
 
   // Applying bonuses to a payroll file.
   const bonuses = computeBonuses({

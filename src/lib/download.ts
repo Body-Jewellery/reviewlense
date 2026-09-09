@@ -3,9 +3,17 @@
  * built in the page and handed to the user through a blob URL.
  */
 
+/**
+ * Excel on Windows reads a CSV as the ANSI code page unless it starts with the
+ * UTF-8 byte-order mark, and then shows a "£" as "Â£" (the two bytes of its
+ * UTF-8 encoding read as two Latin-1 characters). lib/csv parseCsv strips the
+ * mark on the way back in, so a round trip is clean.
+ */
+export const withBom = (text: string) => (text.startsWith("\uFEFF") ? text : `\uFEFF${text}`);
+
 export function downloadText(filename: string, text: string, type = "text/csv;charset=utf-8") {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.href = URL.createObjectURL(new Blob([withBom(text)], { type }));
   link.download = filename;
   document.body.appendChild(link);
   link.click();

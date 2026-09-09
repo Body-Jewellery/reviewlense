@@ -63,6 +63,10 @@ paths that lose data or spend money. Add to it when you touch those.
 - Shopify tokens come from the client credentials grant and last 24 hours;
   releasing a new app version in the Dev Dashboard does NOT push new scopes to
   the store - the app has to be installed again.
+- Every CSV download goes through `downloadText`, which prefixes the UTF-8
+  byte-order mark. Without it Excel on Windows reads the file as ANSI and shows
+  "£" as "Â£" (09 Sep 2026, the first real payroll export). `parseCsv` strips
+  the mark on the way back in.
 - The payroll CSV is parsed and rebuilt in the browser. Nothing about it may be
   posted to the server. Every cell the step did not write comes back
   byte-identical. A sheet with Commission / Influencer / Review columns is filled

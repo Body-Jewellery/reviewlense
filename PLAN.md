@@ -425,6 +425,13 @@ Design: `applyBonuses` detects the three headings (case and whitespace insensiti
 - [x] Docs: CLAUDE.md payroll-CSV bullet, PROJECT-STATE payroll paragraph, package 0.3.1
 - [ ] Live: pushed, Railway status success, Hemant runs his real sheet through step 3 and checks one row by hand (Commission = POS 1% for that person, Total Gross = old + the three)
 
+## Follow-up - v0.3.2, same day: Excel showed "Â£"
+Hemant opened the first real export: every £ read "Â£". Cause: the CSV is UTF-8 but carries no byte-order mark, and Excel on Windows then decodes it as ANSI. Fix: `withBom()` in `src/lib/download.ts`, applied inside `downloadText`, so all four CSV exports (reviews, artist mentions, payroll bonuses, payroll file) start with EF BB BF; `parseCsv` already strips it on re-upload.
+- [x] Self-check: mark added once, never doubled, and `parseCsvRows(withBom(toCsv([["Rate"],["£13.50"]])))` round-trips with the £ intact - `npm run check` "selfcheck OK"
+- [x] Gate: tsc 0 · eslint 0 · check 0 · clean build 0
+- [x] Real download intercepted in the browser (local prod build, admin, Overview → Export CSV, blob captured by hooking `URL.createObjectURL`): type text/csv;charset=utf-8, 332,557 bytes, first bytes `ef bb bf 22 6c 6f 63 61`, startsWithBom true
+- [ ] Live: Hemant re-downloads the payroll file and sees £ in Excel
+
 ## Not built, deliberately
 - Preserving "£" / thousands separators in rewritten wage cells (Excel reformats on open; the value is what matters).
 - Updating a totals row that did not already equal the sum (guessing at a footer is how a wrong number ships).
