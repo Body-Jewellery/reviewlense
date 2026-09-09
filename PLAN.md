@@ -375,5 +375,5 @@ Ported from the standalone `apr` repo (7930cda), which is archived once this shi
 - [x] Gate after rename: tsc 0 · eslint 0 · selfcheck OK · build 0; local `/login` title "Sentilense | Tish Lyon review intelligence"
 - [x] New private repo https://github.com/moose9200/Sentilense with full history (all branches and tags); old repo kept until Railway's source is switched
 - [x] New repo: variable `SENTILENSE_URL` (current Railway domain), secret `CRON_SECRET` rotated (value in wallet; Railway needs the same value)
-- [ ] Railway: project/service renamed, source switched to `moose9200/Sentilense`, `CRON_SECRET` updated to the rotated value — Hemant, in the dashboard
-- [ ] Old repo `moose9200/ReviewLens` archived after the Railway switch (archiving disables its daily-sync workflow)
+- [x] Railway: project/service renamed, source switched to `moose9200/Sentilense`, `CRON_SECRET` updated to the rotated value — Hemant, in the dashboard — done by Hemant 09 Sep; Railway now posts "Sentilense - Sentilense: success" on the new repo; nightly-sync run 34344078402 on the new repo got HTTP 425 (secret accepted, interval no-op); domain kept
+- [x] Old repo `moose9200/ReviewLens` archived after the Railway switch (archiving disables its daily-sync workflow) — `gh repo archive` 09 Sep, isArchived=true
