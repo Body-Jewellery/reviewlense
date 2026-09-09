@@ -386,7 +386,20 @@ export default function PayrollSection({ user, today }: { user: AppUser; today: 
           <p className="pay-hint">The file is read here in your browser and never uploaded. Every original column is kept; the bonus columns and a <b>Final wage</b> column are appended. A sheet that already has Commission, Influencer and Review columns is filled in place instead.</p>
         )}
         <label className="pay-file">
-          <input type="file" accept=".csv,text/csv" disabled={!calc} onChange={(event) => onPayrollFile(event.target.files?.[0])} />
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            disabled={!calc}
+            onChange={(event) => {
+              const picked = event.target.files?.[0];
+              // Clear the input once the file is in hand. Browsers fire no change
+              // event when the same path is chosen again, so an owner who edits
+              // the sheet, saves over it and re-picks it would otherwise keep
+              // working on the stale rows read the first time.
+              event.target.value = "";
+              onPayrollFile(picked);
+            }}
+          />
           <span>{file ? file.name : calc ? "Choose the payroll CSV…" : "Calculate first"}</span>
         </label>
         {fileError && <div className="pay-problem"><b>{fileError}</b></div>}

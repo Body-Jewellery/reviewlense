@@ -432,6 +432,13 @@ Hemant opened the first real export: every £ read "Â£". Cause: the CSV is UTF
 - [x] Real download intercepted in the browser (local prod build, admin, Overview → Export CSV, blob captured by hooking `URL.createObjectURL`): type text/csv;charset=utf-8, 332,557 bytes, first bytes `ef bb bf 22 6c 6f 63 61`, startsWithBom true
 - [ ] Live: Hemant re-downloads the payroll file and sees £ in Excel
 
+## Follow-up - v0.3.3, same day: two rows uploaded, one row downloaded
+Hemant added a second employee to the sheet he had already run once (same filename) and the download still had only the first. Parser ruled out: an Excel-shaped 2-row file parses 2 rows with CRLF or LF, with or without a trailing newline (CR-only gives "No rows found", not one row). Cause (Inferred - the browser does not report it): a file input fires no change event when the same path is picked again, so the page kept the one-row table read the first time. Fix: the input's value is cleared as soon as the file is in hand, so re-picking the same path always re-reads it.
+- [x] Parser check: `parseCsv` on a 17-column, 2-row Excel-shaped CSV → 2 rows for CRLF+no trailing newline, CRLF+trailing newline, LF; CR-only → 0 rows (scratchpad/csvtest.mts)
+- [x] Browser, local prod build: pick a 1-row file → "1 payroll rows", input value "" after the read; overwrite the same path with 2 rows, pick again → "2 payroll rows", preview shows both names, chips "2 matched · 29 with a bonus but no payroll row · 0 payroll rows with no bonus"
+- [x] Gate: tsc 0 · eslint 0 · clean build 0 (self-check unchanged, OK)
+- [ ] Live: Hemant re-picks his 2-row sheet after the deploy and the download has both rows
+
 ## Not built, deliberately
 - Preserving "£" / thousands separators in rewritten wage cells (Excel reformats on open; the value is what matters).
 - Updating a totals row that did not already equal the sum (guessing at a footer is how a wrong number ships).
