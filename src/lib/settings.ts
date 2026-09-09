@@ -109,6 +109,22 @@ export type ViewDefaults = {
 
 export const FILTERS = ["All reviews", "Priority", "Positive", "Neutral", "Negative"] as const;
 
+/**
+ * The payroll section's own settings. Who-is-who lives on the roster
+ * (RosterArtist.shopifyNames); this holds what is not about an artist.
+ */
+export type PayrollSettings = {
+  /** GBP per five-star review naming the artist. null until the owner sets it; a calculation refuses to run without it. */
+  ratePerMention: number | null;
+  /** Shopify staff who are not artists - front desk, managers - so they earn no review bonus and stop being flagged as undecided. */
+  noArtist: string[];
+  /** Remembered column choices for the payroll CSV. */
+  columns: { name: string; wages: string };
+};
+
+/** A rate above this is treated as a typo (5000 for 5.00 would pay thousands per review) and refused. */
+export const MAX_RATE = 1000;
+
 export type Settings = {
   topics: TopicRule[];
   sentiment: SentimentRules;
@@ -162,6 +178,8 @@ export type Settings = {
    * measurement did before this existed.
    */
   replySignOff: string;
+  /** Payroll calculation (v0.2.0): the rate, the non-artists, the CSV columns. See PayrollSettings. */
+  payroll: PayrollSettings;
   updatedAt: string | null;
 };
 
@@ -196,6 +214,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // about the data: editable and deletable per branch like everything else here.
   // Chosen by the owner on 04 Sep 2026: always this wording, never "Team Tish".
   replySignOff: "Tish Team",
+  // No rate by default: it is a pay decision, and the calculation refuses to
+  // run until the owner has made it. Nothing here pays anyone on a guess.
+  payroll: { ratePerMention: null, noArtist: [], columns: { name: "", wages: "" } },
   // Empty: the five original branches come from PLACE_IDS and BRANCH_TONES, and
   // this is only what the owner has added since.
   placeIds: {},
@@ -287,6 +308,8 @@ export function readSettings(): Settings {
               .filter(([studio, url]) => studio && url),
           )
         : clone(DEFAULT_SETTINGS.reviewPanels),
+      // A file written before v0.2.0 has no payroll key and reads as the defaults.
+      payroll: cleanPayroll(parsed.payroll),
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
     };
   } catch {
@@ -299,6 +322,41 @@ function numberIn(value: unknown, min: number, max: number, fallback: number) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed < min || parsed > max) return fallback;
   return parsed;
+}
+
+/** A person's name as a key and a text node: one line, trimmed, bounded. */
+export const cleanName = (value: unknown) => String(value ?? "").replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+
+/** Trimmed, non-empty, de-duplicated without regard to case or spacing; the first spelling seen is kept. */
+export function cleanNameList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of value) {
+    const name = cleanName(entry);
+    const key = name.normalize("NFKC").toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
+
+/** Accepts a number or a form-field string; anything unusable is null, never a guess. Kept to the penny. */
+export function cleanRate(value: unknown): number | null {
+  const rate = typeof value === "string" ? Number(value.trim()) : value;
+  if (typeof rate !== "number" || !Number.isFinite(rate) || rate < 0 || rate > MAX_RATE) return null;
+  return Math.round(rate * 100) / 100;
+}
+
+export function cleanPayroll(input: unknown): PayrollSettings {
+  const raw = (input && typeof input === "object" ? input : {}) as Partial<Record<keyof PayrollSettings, unknown>>;
+  const columns = (raw.columns && typeof raw.columns === "object" ? raw.columns : {}) as Partial<Record<"name" | "wages", unknown>>;
+  return {
+    ratePerMention: cleanRate(raw.ratePerMention),
+    noArtist: cleanNameList(raw.noArtist),
+    columns: { name: cleanName(columns.name), wages: cleanName(columns.wages) },
+  };
 }
 
 export function writeSettings(settings: Settings) {

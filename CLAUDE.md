@@ -49,3 +49,17 @@ paths that lose data or spend money. Add to it when you touch those.
   show an estimate, label it as one.
 - This Next version renames `middleware` to **`proxy`**. `middleware.ts` silently
   does nothing - the default-deny guard is `src/proxy.ts`.
+- Payroll (v0.2.0): bonuses are rounded **per component, per person**, half-up
+  to the penny. For the Aug 2026 export the per-person POS bonuses sum to
+  £2,683.93 while 1% of the grand total is £2,683.95; the per-person figure is
+  what a payroll clerk can check line by line and is what gets paid. Both are
+  asserted in the self-check - do not "fix" the 2p.
+- Payroll: a Shopify name that is undecided is **flagged, never zeroed
+  silently**; two staff mapped to one artist pays neither until fixed. The
+  mapping lives on the roster (`shopifyNames`) - there is no second identity table.
+- Shopify tokens come from the client credentials grant and last 24 hours;
+  releasing a new app version in the Dev Dashboard does NOT push new scopes to
+  the store - the app has to be installed again.
+- The payroll CSV is parsed and rebuilt in the browser. Nothing about it may be
+  posted to the server, and its cells are written back byte-identical: the CSV
+  formula guard in `downloadCsv` is for public review text, not for that file.

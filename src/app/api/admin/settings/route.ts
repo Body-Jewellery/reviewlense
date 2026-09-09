@@ -52,6 +52,7 @@ export async function POST(request: Request) {
     signOff?: string;
     placeId?: string;
     panelUrl?: string;
+    payroll?: Record<string, unknown>;
   } | null;
 
   const action = body?.action;
@@ -198,6 +199,24 @@ export async function POST(request: Request) {
           );
         }
         settings.reviewPanels[studio] = clean;
+      }
+    } else if (action === "payroll") {
+      // The payroll section's own settings: the £ per five-star review, the
+      // Shopify staff who are not artists, the remembered CSV columns. Partial:
+      // only the keys present in the body change.
+      const { MAX_RATE, cleanName, cleanNameList, cleanRate } = await import("@/lib/settings");
+      const next = body?.payroll ?? {};
+      if ("ratePerMention" in next) {
+        const raw = next.ratePerMention;
+        const cleared = raw === null || raw === "";
+        const rate = cleared ? null : cleanRate(raw);
+        if (!cleared && rate === null) throw new Error(`The rate has to be a number of pounds between 0 and ${MAX_RATE}.`);
+        settings.payroll.ratePerMention = rate;
+      }
+      if ("noArtist" in next) settings.payroll.noArtist = cleanNameList(next.noArtist);
+      if ("columns" in next) {
+        const columns = (next.columns && typeof next.columns === "object" ? next.columns : {}) as Partial<Record<"name" | "wages", unknown>>;
+        settings.payroll.columns = { name: cleanName(columns.name), wages: cleanName(columns.wages) };
       }
     } else if (action === "reset-topics") {
       const { DEFAULT_SETTINGS } = await import("@/lib/settings");

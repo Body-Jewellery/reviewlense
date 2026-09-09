@@ -334,3 +334,34 @@ name normalisation. None of those are the owner's to change.
   be constrained or a pasted name could collide with something structural.
 - The first sync of a new branch is a full history pull for that branch. Bounded and
   disclosed, but it is real money.
+
+---
+
+# Payroll calculation — v0.2.0 (09 Sep 2026)
+
+Spec and decisions: vault `work/active/apr/2026-09-09_payroll-in-reviewlens-spec.md`.
+Ported from the standalone `apr` repo (7930cda), which is archived once this ships.
+
+## Acceptance (tick only with evidence)
+
+- [x] `npx tsc --noEmit && npx eslint src scripts && npm run check && npm run build` all exit 0 — 09 Sep: 0 / 0 / 0 (selfcheck OK) / 0 after `rm -rf .next`
+- [x] Self-check pins the maths: 30 POS staff → per-person 1% sums to 2,683.93 (1% of 268,394.73 = 2,683.95); 6 influencer staff → 81.15; undecided flagged; double claim pays neither — asserted in scripts/selfcheck.mts, payroll block; `npm run check` exit 0
+- [x] Nav shows **Payroll calculation** at the top for an admin and not at all for a member (two screenshots); member `POST /api/payroll/calc` → 403 — admin nav = [£Payroll calculation, Overview, All reviews, Insights]; member nav = [Overview, All reviews, Insights]; member calc 403, mapping 403 (curl + in-page fetch); screenshots rl-pay-1440-results.png, rl-member-1440.png
+- [x] Roster round-trip keeps `shopifyNames`; `/api/payroll/mapping` moves a Shopify name between artists and onto the no-artist list in one write — selfcheck round-trip; curl: 10 decisions → 9 artists carry shopifyNames, noArtist ["Hannah Davis"]; unknown artist → 400 "Not on the roster: Ghost"
+- [x] Alias-aware suggestion: Izzy with alias "Isabelle" is offered for "Isabelle Barnes"; Hannah Rees / Hannah Davis stay undecided — selfcheck suggestMapping; UI Suggest filled 10 of 21 (Brooke, Fiona, Shannon, Yumi, Boo, Federica, Inka, Paige, Tyler, Valentina), Hannah pair left
+- [x] Against the local stub: May 2026 totals equal the CSV exports (2,683.93 / 81.15 / 19 five-star × rate) — curl POST /api/payroll/calc 2026-05-01..31: pos 2683.93, inf 81.15, 19 five-star × £5 = £95, total £2,860.08 after mapping (real ReviewLens May mentions, stubbed Shopify)
+- [x] Payroll step in the browser: rows in = rows out, originals byte-identical, unreadable wage left blank — 6-row sample: Rees, Hannah 1,500.00 → 1690.88 (Aug five-star ×1), Brooke 1400 → 1587.80, Broken Wage → blank; screenshot rl-pay-1440-csv.png
+- [x] Screenshots: 1440 and 390 px, light and dark, empty state and populated; no page-level horizontal overflow; every control ≥ 44 px at 390 — rl-pay-1440-ready/results/whoiswho/csv/dark.png, rl-pay-390-*.png; headed MCP window floors at ~520 CSS px, so 390 was measured with the layout forced to 390: widest non-table element right edge 374, tables scroll inside 325 px boxes, 0 of 43 controls under 44 px; page scrollWidth = clientWidth at 500
+- [x] `GET /api/mentions` removed (no consumer; OWASP API9:2023 retirement) — route deleted; build route table has no /api/mentions; curl → 404; selfcheck asserts the file is gone
+- [ ] Release: tag `v0.1.1` on the pre-payroll `main` as the rollback point; merge; tag `v0.2.0`; Railway variables set and deployed; live May 2026 calc matches the CSV to the penny
+- [ ] `gh repo archive moose9200/apr`
+
+## Evidence log
+
+| When | Command / check | Result |
+|---|---|---|
+| 09 Sep | `npx tsc --noEmit`; `npx eslint src scripts`; `npm run check`; `rm -rf .next && npm run build` | exit 0 / 0 / 0 ("selfcheck OK") / 0; routes include /api/payroll/calc and /api/payroll/mapping, no /api/mentions |
+| 09 Sep | Local prod server on 3200 (scratch DATA_DIR with the real workspace.json, stub Shopify on 3999); curl as admin | calc with no rate → 400; rate "5" saved; rate "5000" → 400; calc May 2026: pos 2683.93, inf 81.15, unmapped 31, unassigned 8 artists; mapping 10 decisions → roster shopifyNames + noArtist; recalc: 19 five-star, £95, total £2,860.08, unmapped 21 |
+| 09 Sep | curl as member | POST /api/payroll/calc 403; POST /api/payroll/mapping 403; admin GET /api/mentions 404 |
+| 09 Sep | Playwright, admin 1440 light + dark, mobile light + dark, member 1440 | nav order verified; Suggest filled 10, Save → "Saved to the roster", recalculated 68 five-star / £340 / £3,105.08 for Aug 2026; CSV step applied; screenshots in scratchpad/evidence/rl-*.png |
+| 09 Sep | Mobile measurements (layout forced to 390 px; window floor ~520) | section 358 px, max right edge 374 px, tables scroll inside 325 px boxes, 0/43 controls under 44 px; before the CSS fix the page scrolled to 977 px — fixed with `grid-template-columns: minmax(0, 1fr)` + `min-width: 0` |

@@ -107,6 +107,37 @@ that was assumed for weeks.
 `PLAN.md` holds the full 03 Sep audit: 143 findings, 78 closed with evidence, 65
 open and named.
 
+## Payroll calculation (Sep 2026, v0.2.0)
+
+An admin-only section, first in the sidebar. For one inclusive London date
+range it pays each Shopify staff member 1% of POS net sales + 1% of the
+`influencer100` discounts they gave + a rate per five-star review naming their
+roster artist, then appends those columns and a **Final wage** to the payroll
+CSV. It started as a separate app (`apr`, archived) and was folded in so that
+identity has one home.
+
+- **Shopify** is read through ShopifyQL (`shopifyqlQuery`, API 2026-07, scope
+  `read_reports`) with a Dev Dashboard custom app's client credentials; tokens
+  last 24 h and are minted on demand. Variables: `SHOPIFY_STORE`,
+  `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, `SHOPIFY_API_VERSION`.
+- **Mentions** are counted in-process by the same `rankArtists()` as the "Most
+  mentioned artists" panel, over the same derived reviews, so a roster change
+  moves both numbers at once. The HTTP `GET /api/mentions` that briefly existed
+  for the standalone app was removed: no consumer, and OWASP API9:2023 says
+  retire what nothing calls.
+- **Who is who** is on the roster: `RosterArtist.shopifyNames` holds the full
+  name Shopify prints; `settings.payroll.noArtist` holds staff who are not
+  artists. Anything else is undecided - flagged red, paid no review bonus, named
+  in a warning. Suggestions use roster names *and aliases*, and only where the
+  first name is unambiguous. Two staff on one artist pays neither.
+- **Rounding** is per component, per person, half-up to the penny. For the Aug
+  2026 export the per-person POS bonuses sum to £2,683.93 against £2,683.95 for
+  1% of the grand total; the per-person figure is paid. Both are asserted.
+- **The payroll CSV never reaches the server.** It is parsed and rebuilt in the
+  browser; original cells are byte-identical in the output.
+- Not built: saved runs, scheduling, xlsx, per-studio pay, paying on the reward
+  shortlist.
+
 ## Open items
 
 1. **Google case `3-6784000041785`.** When approved: enable the v4 API, add the

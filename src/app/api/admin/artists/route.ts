@@ -93,7 +93,7 @@ export async function POST(request: Request) {
   const denied = await requireAdmin();
   if (denied) return denied;
 
-  const body = await request.json().catch(() => null) as { action?: string; name?: string; alias?: string; into?: string; studios?: string[]; on?: boolean } | null;
+  const body = await request.json().catch(() => null) as { action?: string; name?: string; alias?: string; into?: string; studios?: string[]; on?: boolean; shopifyNames?: string[] } | null;
   const action = body?.action;
   const name = body?.name?.trim();
 
@@ -222,6 +222,20 @@ export async function POST(request: Request) {
       for (const artist of roster.artists) {
         artist.aliases = artist.aliases.filter((x) => x.toLowerCase() !== name.toLowerCase());
       }
+    } else if (action === "shopify") {
+      // How Shopify spells this artist on POS orders, for the payroll
+      // calculation. A Shopify name belongs to one artist only - two would pay
+      // the same reviews twice - so assigning it here moves it off anyone else.
+      const { normaliseName } = await import("@/lib/bonus");
+      const target = find(name);
+      if (!target) throw new Error(`${name} is not on the roster.`);
+      const wanted = [...new Set((Array.isArray(body?.shopifyNames) ? body.shopifyNames : []).filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim()))];
+      for (const artist of roster.artists) {
+        if (artist === target) continue;
+        const kept = (artist.shopifyNames ?? []).filter((existing) => !wanted.some((next) => normaliseName(next) === normaliseName(existing)));
+        if (kept.length) artist.shopifyNames = kept; else delete artist.shopifyNames;
+      }
+      if (wanted.length) target.shopifyNames = wanted; else delete target.shopifyNames;
     } else {
       return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
     }

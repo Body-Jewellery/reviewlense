@@ -12,7 +12,7 @@ import { mapItems } from "../src/lib/apify";
 import { sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-classify";
 import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
 import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } from "../src/lib/time";
-import { DEFAULT_ROSTER, branchWords, candidateNames, discoverArtists, duplicateSuggestions, excerptAround, matchArtists, readRoster, studioBreakdown } from "../src/lib/artists";
+import { DEFAULT_ROSTER, branchWords, candidateNames, discoverArtists, duplicateSuggestions, excerptAround, matchArtists, readRoster, studioBreakdown, writeRoster } from "../src/lib/artists";
 import { ASSIGNABLE_TONES, DEFAULT_SETTINGS, FILTERS, TONES, readSettings, writeSettings } from "../src/lib/settings";
 import { deriveReviews } from "../src/lib/derive";
 import { replyStyle, styleBrief } from "../src/lib/reply-style";
@@ -1770,6 +1770,186 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   const dash = fs.readFileSync(new URL("../src/components/dashboard.tsx", import.meta.url), "utf8");
   assert.match(dash, /rankArtists\(dataReviews, rankRange, activeStudio\)/, "the panel ranks through lib/mentions");
   assert.doesNotMatch(dash, /function inWindow\(/, "no second copy of the window rule in the component");
+}
+
+// --- payroll calculation (v0.2.0) ---------------------------------------------
+// Money. The maths is pinned against the real May and August 2026 Shopify
+// exports; the mapping rules are what stop an unmapped or doubly-claimed artist
+// being paid silently; the roster carries the Shopify spellings.
+{
+  const { COMMISSION_RATE, applyMappingDecisions, computeBonuses, mappingFromRoster, normaliseName, round2, suggestMapping } = await import("../src/lib/bonus");
+  const { csvCell, parseCsv, parseCsvRows, toCsv } = await import("../src/lib/csv");
+  const { BONUS_COLUMNS, FINAL_WAGE_COLUMN, applyBonuses, parseWage } = await import("../src/lib/payroll");
+  const { INFLUENCER_CODE, influencerDiscountsQuery, normaliseRows, posNetSalesQuery, staffAmounts } = await import("../src/lib/shopify");
+  const { daySpan, isDay } = await import("../src/lib/day");
+  const { MAX_RATE, cleanPayroll, cleanRate } = await import("../src/lib/settings");
+
+  const amounts = (pairs: [string, number][]) => pairs.map(([name, amount]) => ({ name, amount }));
+
+  // Rounding: half-up at the penny, per component.
+  assert.equal(COMMISSION_RATE, 0.01);
+  assert.equal(round2(25692.68 * COMMISSION_RATE), 256.93);
+  assert.equal(round2(1815 * COMMISSION_RATE), 18.15);
+  assert.equal(round2(1.005), 1.01, "half-up at the penny, not banker's rounding");
+
+  // POS Commission - NET SALES.csv (Aug 2026) and Influencer Sales by Staff Member - May 2026, verbatim.
+  const POS: [string, number][] = [
+    ["Valentina Traversa", 25692.68], ["Courtney Foster", 18098.34], ["Brooke Poole", 16279.72], ["Hannah Rees", 15642.62],
+    ["Mia Georgiou", 15438.75], ["Stephanie Young", 14984.22], ["Fiona McCabe", 14938.09], ["Shannon Tilley", 12940.49],
+    ["Yumi Codner", 12345.58], ["Rokas Bagdonas", 12228.56], ["Gemma Thomson", 11995.32], ["Boo Prestwich", 11312.08],
+    ["Federica Castagnanova", 11103.69], ["Inka Mattsson", 10487.13], ["Paige Southworth", 10118.27], ["Isabelle Barnes", 10046.31],
+    ["Jo Drysdale", 9434.94], ["Rianna Ngombe", 8456.33], ["Jessica Elsey", 6886.4], ["Mary-Ann Dalton", 3808.52],
+    ["Amber Mitchell", 3431.23], ["Portia Legge", 2711.39], ["Jamie Huston", 2604.17], ["Summer Simpson", 2543.3],
+    ["Charlotte Clutterbuck", 2385.99], ["Amber Greasley", 1684.35], ["Tyler Serjeant", 695.85], ["Eryn Comer", 50.41],
+    ["Natasha Lyons", 25], ["Hannah Davis", 25],
+  ];
+  const INFLUENCER: [string, number][] = [
+    ["Beatrice Sguazzin", -330], ["Mia Georgiou", -350], ["Stephanie Young", -755],
+    ["Valentina Traversa", -1815], ["Federica Castagnanova", -1920], ["Hannah Rees", -2945],
+  ];
+  const whole = computeBonuses({ pos: amounts(POS), influencer: amounts(INFLUENCER), mentions: [], mapping: {}, ratePerMention: 10 });
+  assert.equal(whole.rows.length, 31, "30 POS staff plus Beatrice, who appears only in the influencer report");
+  assert.equal(whole.totals.netSales, 268394.73);
+  assert.equal(whole.totals.discounts, 8115);
+  // Paid per person, so the total is the sum of per-row pennies. One per cent of
+  // the grand total is 2p more; the per-person figure is the one a payroll clerk
+  // can check line by line.
+  assert.equal(whole.totals.posBonus, 2683.93);
+  assert.equal(round2(whole.totals.netSales * COMMISSION_RATE), 2683.95);
+  assert.equal(whole.totals.influencerBonus, 81.15);
+  assert.equal(whole.rows[0].staff, "Valentina Traversa", "sorted by total, descending");
+  assert.equal(whole.unmapped.length, 31, "with no mapping every staff member is flagged; nobody is silently zeroed");
+
+  // Mapping, mentions, warnings.
+  const pick = (row: { posBonus: number; influencerBonus: number; reviewBonus: number; total: number } | undefined) => row && { pos: row.posBonus, inf: row.influencerBonus, review: row.reviewBonus, total: row.total };
+  const mapped = computeBonuses({
+    pos: amounts([["Valentina Traversa", 25692.68], ["Hannah Rees", 15642.62], ["Hannah Davis", 25], ["Isabelle Barnes", 10046.31], ["Courtney Foster", 18098.34]]),
+    influencer: amounts([["Valentina Traversa", -1815], ["Hannah Rees", -2945], ["Beatrice Sguazzin", -330]]),
+    mentions: [{ artist: "Valentina", fiveStar: 2 }, { artist: "Hannah", fiveStar: 3 }, { artist: "Izzy", fiveStar: 23 }, { artist: "Beatrice", fiveStar: 4 }, { artist: "Boo", fiveStar: 5 }, { artist: "Jade", fiveStar: 0 }],
+    mapping: { "Valentina Traversa": "Valentina", "Hannah Rees": "Hannah", "Hannah Davis": null, "Isabelle Barnes": "Izzy", "Beatrice Sguazzin": "Beatrice" },
+    ratePerMention: 10,
+  });
+  const row = (name: string) => mapped.rows.find((entry) => entry.staff === name);
+  assert.deepEqual(pick(row("Valentina Traversa")), { pos: 256.93, inf: 18.15, review: 20, total: 295.08 });
+  assert.deepEqual(pick(row("Hannah Rees")), { pos: 156.43, inf: 29.45, review: 30, total: 215.88 });
+  assert.deepEqual(pick(row("Hannah Davis")), { pos: 0.25, inf: 0, review: 0, total: 0.25 }, "a null decision pays no review bonus and raises no flag");
+  assert.deepEqual(pick(row("Isabelle Barnes")), { pos: 100.46, inf: 0, review: 230, total: 330.46 }, "Izzy's 23 reviews reach Isabelle through the mapping");
+  assert.deepEqual(pick(row("Beatrice Sguazzin")), { pos: 0, inf: 3.3, review: 40, total: 43.3 });
+  assert.deepEqual(mapped.unmapped, ["Courtney Foster"], "an undecided mapping is flagged; a null decision is not");
+  assert.deepEqual(mapped.unassigned.map((mention) => mention.artist), ["Boo"], "five-star mentions nobody claims are listed; Jade with 0 is not");
+  assert.ok(mapped.warnings.some((warning) => warning.includes("Boo (5)")));
+  const duplicated = computeBonuses({ pos: amounts([["Hannah Rees", 100], ["Hannah Davis", 100]]), influencer: [], mentions: [{ artist: "Hannah", fiveStar: 3 }], mapping: { "Hannah Rees": "Hannah", "Hannah Davis": "Hannah" }, ratePerMention: 10 });
+  assert.deepEqual(duplicated.rows.map((entry) => entry.reviewBonus), [0, 0], "two staff on one artist pays neither until fixed");
+  assert.equal(duplicated.warnings.filter((warning) => warning.includes("mapped to")).length, 1, "one warning for the pair, not one each");
+  const negative = computeBonuses({ pos: amounts([["Eryn Comer", -120.5]]), influencer: [], mentions: [], mapping: { "Eryn Comer": null }, ratePerMention: 10 });
+  assert.equal(negative.rows[0].posBonus, 0, "refunds exceeding sales never becomes a deduction");
+  assert.ok(negative.warnings.some((warning) => warning.includes("negative")));
+  const spelt = computeBonuses({ pos: amounts([["Mia  Georgiou", 100]]), influencer: amounts([["mia georgiou", -50]]), mentions: [], mapping: { "Mia Georgiou": null }, ratePerMention: 0 });
+  assert.equal(spelt.rows.length, 1, "case and doubled spaces are the same person");
+  assert.equal(normaliseName("  Mia   GEORGIOU "), "mia georgiou");
+
+  // The mapping is read off the roster, and suggestions know the aliases.
+  const rosterLite = [
+    { name: "Izzy", aliases: ["Isabelle"], studios: [], shopifyNames: ["Isabelle Barnes"] },
+    { name: "Hannah", aliases: [], studios: [], shopifyNames: ["Hannah Rees"] },
+    { name: "Gemma", aliases: [], studios: [] },
+    { name: "Jemma", aliases: [], studios: [] },
+    { name: "Boo", aliases: [], studios: [] },
+  ];
+  assert.deepEqual(mappingFromRoster(rosterLite, ["Hannah Davis"]), { "Isabelle Barnes": "Izzy", "Hannah Rees": "Hannah", "Hannah Davis": null });
+  assert.deepEqual(
+    suggestMapping(["Isabelle Barnes", "Hannah Rees", "Hannah Davis", "Gemma Thomson", "Boo Prestwich"], rosterLite),
+    { "Isabelle Barnes": "Izzy", "Gemma Thomson": "Gemma", "Boo Prestwich": "Boo" },
+    "an alias makes Isabelle Barnes suggestable; a shared first name (Hannah) stays for a human",
+  );
+  const moved = applyMappingDecisions(rosterLite, ["Hannah Davis"], { "Isabelle Barnes": "Boo", "Front Desk": null, "Hannah Davis": "", "Nobody Here": "Ghost" });
+  assert.deepEqual(moved.artists.find((artist) => artist.name === "Boo")?.shopifyNames, ["Isabelle Barnes"], "a Shopify name moves to the chosen artist");
+  assert.equal("shopifyNames" in (moved.artists.find((artist) => artist.name === "Izzy") ?? {}), false, "and leaves the previous owner, with no empty array left behind");
+  assert.deepEqual(moved.noArtist, ["Front Desk"], "a null decision joins the no-artist list; an empty decision forgets Hannah Davis");
+  assert.deepEqual(moved.unknownArtists, ["Ghost"], "a decision naming an artist who is not on the roster is reported, not invented");
+  assert.deepEqual(rosterLite.find((artist) => artist.name === "Izzy")?.shopifyNames, ["Isabelle Barnes"], "the input roster is not mutated");
+
+  // Roster and settings round-trips keep the payroll fields, and old files read as defaults.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rl-payroll-"));
+    const previous = process.env.DATA_DIR;
+    process.env.DATA_DIR = dir;
+    try {
+      writeRoster({ artists: [{ name: "Izzy", aliases: ["Isabelle"], studios: [], shopifyNames: [" Isabelle Barnes ", "Isabelle Barnes", ""] }, { name: "Boo", aliases: [], studios: [] }], blocked: [], distinctPairs: [], updatedAt: null });
+      const back = readRoster();
+      assert.deepEqual(back.artists[0].shopifyNames, ["Isabelle Barnes"], "trimmed and de-duplicated on read");
+      assert.equal("shopifyNames" in back.artists[1], false, "an artist without Shopify names reads back without the key");
+      for (const artist of DEFAULT_ROSTER.artists) assert.equal("shopifyNames" in artist, false, "the seed never claims a Shopify spelling");
+
+      assert.deepEqual(readSettings().payroll, DEFAULT_SETTINGS.payroll, "no file: the defaults, with no rate");
+      const settings = readSettings();
+      settings.payroll = { ratePerMention: 12.345, noArtist: ["Front Desk", " front  desk ", "Manager"], columns: { name: " Employee ", wages: "Net Pay" } };
+      writeSettings(settings);
+      assert.deepEqual(readSettings().payroll, { ratePerMention: 12.35, noArtist: ["Front Desk", "Manager"], columns: { name: "Employee", wages: "Net Pay" } }, "pence, de-duplicated names, trimmed columns");
+      fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ topics: [], rewardShortlist: [] }));
+      assert.deepEqual(readSettings().payroll, DEFAULT_SETTINGS.payroll, "a settings.json written before v0.2.0 reads with default payroll settings");
+    } finally {
+      if (previous === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = previous;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  assert.equal(cleanRate("7.5"), 7.5, "a form-field string is accepted");
+  assert.equal(cleanRate(-1), null);
+  assert.equal(cleanRate(MAX_RATE + 1), null, "a rate that would pay thousands per review is refused as a typo");
+  assert.equal(cleanPayroll({ ratePerMention: "abc" }).ratePerMention, null);
+
+  // CSV, RFC 4180.
+  const text = "\uFEFFEmployee,Dept,Net Pay\r\n\"Rees, Hannah\",\"Studio \"\"North\"\"\",\"1,500.00\"\r\nMia Georgiou,Studio,1200\n\"Multi\nLine\",X,1\r\n\r\n";
+  const table = parseCsv(text);
+  assert.deepEqual(table.header, ["Employee", "Dept", "Net Pay"], "the BOM is stripped");
+  assert.deepEqual(table.rows[0], ["Rees, Hannah", 'Studio "North"', "1,500.00"]);
+  assert.deepEqual(table.rows[2], ["Multi\nLine", "X", "1"], "a newline inside quotes stays in the cell");
+  assert.equal(table.rows.length, 3, "blank trailing lines are not rows");
+  assert.deepEqual(parseCsvRows(toCsv([table.header, ...table.rows])), [table.header, ...table.rows], "the round trip is lossless");
+  assert.equal(csvCell('a "b"'), '"a ""b"""');
+  assert.equal(toCsv([["a", "b"]]), "a,b\r\n", "CRLF, the payroll-tool dialect");
+
+  // Applying bonuses to a payroll file.
+  const bonuses = computeBonuses({
+    pos: amounts([["Hannah Rees", 15642.62], ["Mia Georgiou", 15438.75], ["Tyler Serjeant", 695.85]]),
+    influencer: amounts([["Hannah Rees", -2945]]),
+    mentions: [{ artist: "Hannah", fiveStar: 3 }],
+    mapping: { "Hannah Rees": "Hannah", "Mia Georgiou": null, "Tyler Serjeant": null },
+    ratePerMention: 10,
+  }).rows;
+  const payrollFile = { header: ["Employee", "Dept", "Net Pay"], rows: [["Rees, Hannah", "Trafford", "1,500.00"], ["MIA GEORGIOU", "Liverpool", "£1200"], ["Someone Else", "Head office", "900"], ["Broken Wage", "X", "n/a"]] };
+  const out = applyBonuses(payrollFile, "Employee", "Net Pay", bonuses);
+  assert.deepEqual(out.header, ["Employee", "Dept", "Net Pay", ...BONUS_COLUMNS, FINAL_WAGE_COLUMN]);
+  assert.deepEqual(out.rows[0], ["Rees, Hannah", "Trafford", "1,500.00", "156.43", "29.45", "30.00", "215.88", "1715.88"], "Last, First matches First Last; originals untouched");
+  assert.deepEqual(out.rows[1].slice(3), ["154.39", "0.00", "0.00", "154.39", "1354.39"], "capitals and a £ sign still match and parse");
+  assert.deepEqual(out.rows[3].slice(3), ["0.00", "0.00", "0.00", "0.00", ""], "an unreadable wage leaves the final wage blank rather than inventing one");
+  assert.deepEqual(out.missing, ["Tyler Serjeant"], "a bonus with no payroll row is money at risk and is named");
+  assert.equal(out.rows.length, payrollFile.rows.length, "row count preserved");
+  assert.equal(round2(out.rows.reduce((sum, cells) => sum + Number(cells[6]), 0)), 370.27, "the Total bonus column sums to the matched bonuses");
+  assert.equal(parseWage("£1,500.00"), 1500);
+  assert.ok(Number.isNaN(parseWage("n/a")));
+
+  // The ShopifyQL that is sent, and the response shapes accepted.
+  assert.equal(
+    posNetSalesQuery("2026-05-01", "2026-05-31"),
+    "FROM sales\nSHOW net_sales\nWHERE sales_channel = 'Point of Sale' AND assisting_staff_member_name IS NOT NULL\nGROUP BY assisting_staff_member_name\nSINCE 2026-05-01 UNTIL 2026-05-31\nORDER BY net_sales DESC\nLIMIT 1000",
+  );
+  assert.match(influencerDiscountsQuery("2026-05-01", "2026-05-31"), /WHERE discount_code CONTAINS 'influencer100'\nGROUP BY staff_member_name\nSINCE 2026-05-01 UNTIL 2026-05-31/);
+  assert.equal(INFLUENCER_CODE, "influencer100");
+  assert.throws(() => posNetSalesQuery("2026-05-01' OR 1=1", "2026-05-31"), /yyyy-mm-dd/, "nothing but a real date can be interpolated");
+  assert.equal(isDay("2026-02-31"), false);
+  assert.equal(daySpan("2026-05-01", "2026-05-31"), 31);
+  const columns = [{ name: "staff_member_name", dataType: "STRING", displayName: "Staff" }, { name: "discounts", dataType: "MONEY", displayName: "Discounts" }];
+  const asObjects = normaliseRows({ columns, rows: [{ staff_member_name: "Hannah Rees", discounts: "-2945.000" }, { staff_member_name: null, discounts: "-12.5" }] });
+  assert.deepEqual(normaliseRows({ columns, rows: [["Hannah Rees", "-2945.000"], [null, "-12.5"]] }), asObjects, "array rows are zipped with the columns");
+  assert.deepEqual(staffAmounts(asObjects, "staff_member_name", "discounts"), { rows: [{ name: "Hannah Rees", amount: -2945 }], unattributed: -12.5 }, "a null name is summed apart, not dropped");
+  assert.throws(() => staffAmounts({ columns, rows: [{ staff_member_name: "X", discounts: "n/a" }] }, "staff_member_name", "discounts"), /non-numeric/);
+
+  // Surface: the section is admin-gated in the nav, and the HTTP mentions feed is gone.
+  const dash = fs.readFileSync(new URL("../src/components/dashboard.tsx", import.meta.url), "utf8");
+  assert.ok(dash.includes('{user.role === "admin" && <button className={`nav-item ${activeSection === "payroll"'), "the payroll nav entry exists only for admins");
+  assert.ok(dash.indexOf('activeSection === "payroll"') < dash.indexOf('activeSection === "overview" ? "active"'), "and sits at the top of the nav");
+  assert.equal(fs.existsSync(new URL("../src/app/api/mentions/route.ts", import.meta.url)), false, "GET /api/mentions retired: no consumer once mentions are counted in-process (OWASP API9:2023)");
 }
 
 console.log("selfcheck OK");

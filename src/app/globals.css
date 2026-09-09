@@ -536,6 +536,76 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
 .dark-mode .studio-form input { background: #17211d; color: #edf1eb; border-color: #405149; }
 .dark-mode .studio-form label > span { color: #a1ada5; }
 
+/* Payroll calculation (admin section, v0.2.0). Same tokens as the rest; the
+   dark rules sit beside the light ones so parity is checked in one place. */
+/* minmax(0, 1fr) and min-width: 0, because a grid item's default min-width is auto:
+   the cards grew to the 928px table and the whole page scrolled sideways on a
+   phone instead of the table scrolling inside its box. */
+.pay-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.pay-section .section-heading p { max-width: 720px; line-height: 1.5; }
+.pay-card { min-width: 0; background: white; border: 1px solid var(--line); border-radius: 7px; padding: 18px 20px; }
+.pay-card.dimmed { opacity: .62; }
+.pay-step { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.pay-step h3 { margin: 0; font: 600 15px Fraunces, serif; letter-spacing: .2px; }
+.pay-no { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--coral); color: white; font: 700 11px 'DM Sans', sans-serif; }
+.pay-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 16px; margin-top: 12px; }
+.pay-row .date-field { margin: 0; }
+.pay-field { display: grid; gap: 5px; color: #7d8a82; font: 500 10px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .6px; }
+.pay-field input, .pay-field select, .pay-table select { padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: white; font: 13px 'DM Sans', sans-serif; min-width: 170px; }
+.pay-field input:focus, .pay-field select:focus, .pay-table select:focus { outline: 2px solid #f0c9b8; border-color: var(--coral); }
+.pay-presets { margin: 0; align-self: end; }
+.pay-calc { margin-left: auto; }
+.primary-button:disabled, .secondary-button:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
+.pay-hint { color: #87918b; font-size: 12px; line-height: 1.5; margin: 10px 0 0; }
+.pay-problem { margin-top: 14px; background: #fff4f1; border: 1px solid #f3cabf; border-radius: 7px; padding: 12px 14px; color: #b5503c; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.pay-warnings { margin: 14px 0 0; padding: 12px 14px 12px 30px; background: #fff9ef; border: 1px solid #f0e0c6; border-radius: 7px; color: #8d6b2c; font-size: 12px; line-height: 1.55; display: grid; gap: 6px; }
+div.pay-warnings { padding-left: 14px; }
+.pay-warnings b { color: #7a5a1e; }
+.pay-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
+.pay-bad-chip { background: #fbe9e6; color: #b04a42; }
+.pay-table-wrap { overflow-x: auto; margin-top: 14px; border: 1px solid var(--line); border-radius: 7px; }
+.pay-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.pay-table th, .pay-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.pay-table thead th { background: #f5f7f2; color: #6c7972; font: 500 10px 'DM Mono', monospace; text-transform: uppercase; letter-spacing: .5px; }
+.pay-table tfoot th { background: #f5f7f2; font-weight: 700; }
+.pay-table .num { text-align: right; }
+.pay-table .total { font-weight: 700; }
+.pay-table tbody tr:last-child td { border-bottom: 0; }
+.pay-table tr.unmapped td { background: #fff4f1; }
+.pay-table tr.unmapped em { color: #b5503c; font-style: normal; font-weight: 600; }
+.pay-table tr.duplicate td { background: #fff9ef; }
+.pay-table td.added { background: #f3f9f2; }
+.pay-table.compact th, .pay-table.compact td { padding: 7px 10px; font-size: 11px; }
+.pay-table select { min-width: 200px; padding: 6px 8px; font-size: 12px; }
+.pay-muted { color: #9aa49d; }
+.pay-bad { display: block; color: #b04a42; font-size: 10px; margin-top: 4px; white-space: normal; }
+.pay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.pay-actions .pay-hint { margin: 0; }
+/* The native file control paints its own "No file chosen" beside our label, so
+   it is covered, not removed: still focusable, still in the accessibility tree. */
+.pay-file { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; margin-top: 12px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 7px; background: #fbfbf8; cursor: pointer; font-size: 13px; color: #53615c; }
+.pay-file input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.pay-file:focus-within { outline: 2px solid var(--coral); outline-offset: 2px; }
+.pay-file:has(input:disabled) { cursor: not-allowed; color: #9aa49d; }
+.pay-file::before { content: "↑"; font-size: 15px; color: var(--coral); }
+.dark-mode .pay-card { background: #202a26; }
+.dark-mode .pay-field { color: #a1ada5; }
+.dark-mode .pay-field input, .dark-mode .pay-field select, .dark-mode .pay-table select { background: #17211d; color: #edf1eb; border-color: #405149; }
+.dark-mode .pay-hint, .dark-mode .pay-muted { color: #a1ada5; }
+.dark-mode .pay-problem { background: #46292a; border-color: #7a4a45; color: #f0a3a0; }
+.dark-mode .pay-warnings { background: #302a20; border-color: #665333; color: #e5c98a; }
+.dark-mode .pay-warnings b { color: #f1e5c9; }
+.dark-mode .pay-bad-chip { background: #46292a; color: #f0a3a0; }
+.dark-mode .pay-table-wrap { border-color: #2b3732; }
+.dark-mode .pay-table th, .dark-mode .pay-table td { border-color: #2b3732; }
+.dark-mode .pay-table thead th, .dark-mode .pay-table tfoot th { background: #1c2521; color: #b5c0b8; }
+.dark-mode .pay-table tfoot th { color: var(--ink); }
+.dark-mode .pay-table tr.unmapped td { background: #3a2b27; }
+.dark-mode .pay-table tr.unmapped em, .dark-mode .pay-bad { color: #ffb09c; }
+.dark-mode .pay-table tr.duplicate td { background: #302a20; }
+.dark-mode .pay-table td.added { background: #203128; }
+.dark-mode .pay-file { background: #1c2521; border-color: #405149; color: #bac7bf; }
+
 @media (max-width: 1210px) { .content-grid { grid-template-columns: 1fr; }.insights, .artist-column { border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; }.artist-column { position: static; max-height: none; display: block; }.artist-list { max-height: 60vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 6px; }.rank-bars { max-height: 50vh; -webkit-overflow-scrolling: touch; } }
 @media (max-width: 950px) { .sidebar { width: 205px; }.main-content { width: calc(100% - 205px); padding: 35px 28px; }.metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 650px) { .app-shell { display: block; }.sidebar { width: 100%; height: auto; padding: 16px; }.brand { margin: 0 0 15px; }.sidebar-label:not(.studio-label) { display: none; }.sidebar-bottom { flex-direction: row; align-items: center; gap: 12px; margin-top: 12px; }.profile { border-top: 0; padding: 0; flex: 1; min-width: 0; }.settings { padding: 8px 6px; flex-shrink: 0; }.sidebar nav { display: flex; }.nav-item.active { width: auto; }.main-content { width: 100%; padding: 25px 16px; }.topbar h1 { font-size: 24px; }.top-actions .icon-button { display: none; }.notice, .add-panel { align-items: flex-start; flex-wrap: wrap; }.notice-action { margin-left: 33px; }.metrics { gap: 8px; }.metric-card { padding: 13px; min-height: 115px; }.metric-card strong { font-size: 25px; }.content-grid { gap: 30px; }.review-top { align-items: flex-start; flex-wrap: wrap; }.stars { margin-left: 40px; }.sentiment-pill { margin-left: auto; }.filter-row { overflow-x: auto; }.sentiment-chart { justify-content: center; }.window-picker { flex-wrap: wrap; }.custom-range { flex-wrap: wrap; }.custom-range label { flex-basis: calc(50% - 4px); }.toast { right: 12px; left: 12px; max-width: none; } }
@@ -595,4 +665,15 @@ footer button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2
   .calendar-head button { width: 38px; height: 38px; }
   .calendar-foot button, .date-trigger { min-height: 40px; }
   .custom-range { gap: 10px; }
+}
+
+/* Payroll calculation on a phone: full-width controls, finger-sized targets. */
+@media (max-width: 650px) {
+  .pay-card { padding: 14px; }
+  .pay-row .date-field, .pay-field, .pay-field input, .pay-field select { width: 100%; min-width: 0; }
+  .pay-presets { width: 100%; justify-content: center; }
+  .pay-presets .window-option { flex: 1; }
+  .pay-calc { margin-left: 0; width: 100%; }
+  .pay-actions button { width: 100%; }
+  .pay-field input, .pay-field select, .pay-table select, .pay-section .primary-button, .pay-section .secondary-button, .pay-section .window-option, .pay-section .date-trigger { min-height: 44px; }
 }

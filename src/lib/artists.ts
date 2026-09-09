@@ -55,6 +55,17 @@ export type RosterArtist = {
    * not a list of guesses applied to everyone.
    */
   requireCapital?: boolean;
+  /**
+   * How Shopify spells this person: the staff member's full name(s) exactly as
+   * they appear on POS orders - "Isabelle Barnes" for Izzy. An array because
+   * one person can carry two Shopify staff records over time.
+   *
+   * Read by the payroll calculation to put review bonuses on the right wage
+   * line. It lives on the roster, not in a separate table, so identity has one
+   * home: an alias, a scope or a Shopify spelling added here reaches the
+   * leaderboard and the payroll in the same write.
+   */
+  shopifyNames?: string[];
 };
 
 export type Roster = {
@@ -288,6 +299,11 @@ export function readRoster(): Roster {
           studios: Array.isArray(a.studios) ? a.studios.filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim()) : [],
           // Absent means off, which is the default: match whatever the case.
           ...(a.requireCapital === true ? { requireCapital: true } : {}),
+          // Kept only when non-empty, so a roster saved before the field existed
+          // reads back unchanged and the seed comparison in the self-check holds.
+          ...(Array.isArray(a.shopifyNames) && a.shopifyNames.some((x) => typeof x === "string" && x.trim())
+            ? { shopifyNames: [...new Set(a.shopifyNames.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim()))] }
+            : {}),
         })),
       blocked: Array.isArray(parsed.blocked) ? parsed.blocked.filter((b) => typeof b === "string") : [],
       // Normalised on read as well as on write: a hand-edited file, or one
