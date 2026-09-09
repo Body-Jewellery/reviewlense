@@ -15,9 +15,10 @@ import type { CsvTable } from "./csv";
  *   the paid columns the sheet has - Total Basic Pay + Bonus + Commission +
  *   Influencer + Review + Total Holiday Pay Gross + Travel Allowance - so a
  *   Total Gross that was stale on the way in (a row copied from another
- *   employee's) does not survive. Salary and Statutory Sick Days are not added:
- *   the first is not a paid-this-period column on the owner's sheet and the
- *   second is a count of days. A sheet with the three bonus columns but no
+ *   employee's) does not survive. Salary stands in for Total Basic Pay only when
+ *   that cell is blank (hourly staff have Rate x Hours there and a blank Salary;
+ *   salaried staff the reverse) and is never added on top of it. Statutory Sick
+ *   Days is a count of days, not money. A sheet with the three bonus columns but no
  *   Total Basic Pay cannot be summed, so its wages column is moved by the
  *   difference between what the three cells held and what they hold now.
  *   Nothing is appended. A row with no name whose wages cell equalled the sum
@@ -36,6 +37,8 @@ export const FINAL_WAGE_COLUMN = "Final wage";
 export const TEMPLATE_COLUMNS = { pos: "Commission", influencer: "Influencer", review: "Review" } as const;
 /** Paid columns that make up Total Gross alongside the three bonuses, when the sheet has them. */
 export const PAID_COLUMNS = ["Total Basic Pay", "Bonus", "Total Holiday Pay Gross", "Travel Allowance"] as const;
+/** Stands in for Total Basic Pay when that cell is blank (salaried staff); never added on top of it. */
+export const SALARY_COLUMN = "Salary";
 
 export type PayrollOutput = {
   mode: "template" | "append";
@@ -85,7 +88,7 @@ export function templateColumns(header: string[]) {
   const review = find(TEMPLATE_COLUMNS.review);
   if (pos === -1 || influencer === -1 || review === -1) return null;
   const [basic, bonus, holiday, travel] = PAID_COLUMNS.map(find);
-  return { pos, influencer, review, basic, bonus, holiday, travel };
+  return { pos, influencer, review, basic, bonus, holiday, travel, salary: find(SALARY_COLUMN) };
 }
 
 export function applyBonuses(table: CsvTable, nameColumn: string, wagesColumn: string, bonuses: BonusRow[]): PayrollOutput {
@@ -144,7 +147,12 @@ export function applyBonuses(table: CsvTable, nameColumn: string, wagesColumn: s
     let gross: number;
     if (sums) {
       // Total Gross = the paid columns the sheet has + the three bonuses just written.
-      const paid = [template.basic, template.bonus, template.holiday, template.travel].filter((index) => index > -1).map((index) => heldAmount(cells[index]));
+      // Basic pay is Total Basic Pay when it holds a number (hourly staff: Rate x
+      // Hours), otherwise Salary (salaried staff) - never both, or a salaried
+      // person whose Basic already equals their Salary would be paid twice.
+      const basicCell = (cells[template.basic] ?? "").trim();
+      const basic = basicCell === "" && template.salary > -1 ? heldAmount(cells[template.salary]) : heldAmount(cells[template.basic]);
+      const paid = [basic, ...[template.bonus, template.holiday, template.travel].filter((index) => index > -1).map((index) => heldAmount(cells[index]))];
       if (paid.some(Number.isNaN)) {
         badWages.push(name);
         return next;

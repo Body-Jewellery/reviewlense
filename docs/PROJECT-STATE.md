@@ -124,8 +124,9 @@ range it pays each Shopify staff member 1% of POS net sales + 1% of the
 roster artist, then writes those bonuses into the payroll CSV: into its
 Commission / Influencer / Review columns when the sheet has them (v0.3.1, the
 owner's own template; Total Gross is recomputed as Total Basic Pay + Bonus +
-Commission + Influencer + Review + Total Holiday Pay Gross + Travel Allowance and
-nothing is appended), otherwise appended with a **Final wage**. It started as a separate app
+Commission + Influencer + Review + Total Holiday Pay Gross + Travel Allowance,
+Salary standing in for a blank Total Basic Pay, and nothing is appended),
+otherwise appended with a **Final wage**. It started as a separate app
 (`apr`, retired; GitHub archive pending Hemant's go) and was folded in so that
 identity has one home. Its spec, preflight ledger and README, and the spec for
 the port, are kept verbatim under `docs/apr/`; every instruction given for it is

@@ -1989,6 +1989,20 @@ assert.equal(mapped.locations.find((entry) => entry.name === "Liverpool")?.tone,
   assert.deepEqual(copied.rows[0], ["Hannah Rees", "£2,022.57", "", "156.43", "29.45", "30.00", "£0.00", "", "", "2238.45"], "2022.57 + 0 + 156.43 + 29.45 + 30.00 + 0 + 0 - not the stale 2036.36 plus the bonuses");
   assert.deepEqual(copied.rows[1], ["Mia Georgiou", "1,200.00", "50.00", "154.39", "0.00", "0.00", "", "3", "25.00", "1429.39"], "Bonus and Travel Allowance are paid and added; Statutory Sick Days is a count and is not: 1200 + 50 + 154.39 + 25");
   assert.deepEqual(copied.rows[2], ["Someone Else", "900.00", "", "", "", "", "", "", "", "900.00"], "no bonus, nothing written");
+  // Salary: an hourly row has Rate x Hours in Total Basic Pay and a blank Salary
+  // (Amber: 13.50 x 149.82 = 2,022.57); a salaried row carries Salary instead.
+  // Basic pay is Total Basic Pay when it holds a number, otherwise Salary - never both.
+  const salaried = applyBonuses(
+    { header: ["Name", "Salary", "Total Basic Pay", "Commission", "Influencer", "Review", "Total Gross"], rows: [
+      ["Hannah Rees", "2,500.00", "", "", "", "", ""],
+      ["Mia Georgiou", "2,500.00", "1,200.00", "", "", "", "1200.00"],
+    ] },
+    "Name",
+    "Total Gross",
+    bonuses,
+  );
+  assert.deepEqual(salaried.rows[0], ["Hannah Rees", "2,500.00", "", "156.43", "29.45", "30.00", "2715.88"], "blank Total Basic Pay: Salary is the basic pay, 2500 + 215.88");
+  assert.deepEqual(salaried.rows[1], ["Mia Georgiou", "2,500.00", "1,200.00", "154.39", "0.00", "0.00", "1354.39"], "both present: Total Basic Pay wins and Salary is not added on top");
   assert.equal(filled.grossFormula, "sum", "the owner's sheet has Total Basic Pay, so it sums");
   assert.equal(looseHeader.grossFormula, "delta", "a sheet with the three bonus columns but no Total Basic Pay can only move the wages column by the bonus");
   assert.equal(out.grossFormula, null, "append mode has no Total Gross to recompute");

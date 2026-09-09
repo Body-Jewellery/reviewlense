@@ -448,6 +448,13 @@ Formula (template mode, when the sheet has Total Basic Pay): Total Gross = Total
 - [x] Browser, local prod build + stub, fictional 5-row template: Hannah 2,022.57 + 156.43 + 29.45 + 0.00 + 0.00 = 2208.45; Mia 1,440.00 + 154.39 + 3.50 = 1597.89; Valentina 2,000.00 + 256.93 + 18.15 = 2275.08; Front Desk untouched; totals row 7181.42; hint names the formula - scratchpad/evidence/step3-sum-1440.png, step3-sum-390.png (390: no page overflow)
 - [ ] Live: Hemant confirms whether Salary is ever paid on top of Total Basic Pay (if yes, add it to the sum) and re-runs his sheet
 
+## Follow-up - v0.3.5, same day: Salary
+Hemant: "you figure it out". From his row: Rate 13.50 x Hours 149.82 = 2,022.57 = Total Basic Pay, Salary blank - so hourly staff carry their pay in Total Basic Pay and Salary is not a second payment. A salaried person carries Salary instead (Inferred from the sheet's layout). Rule: basic pay = Total Basic Pay when it holds a number, otherwise Salary; never both, so a salaried row whose Basic already equals Salary is not paid twice. Statutory Sick Days stays out (a count of days).
+- [x] Self-check: Salary 2,500.00 with blank Basic → 2500 + 215.88 = 2715.88; Salary 2,500.00 with Basic 1,200.00 → 1354.39 (Basic wins, Salary not added) - `npm run check` "selfcheck OK"
+- [x] Gate: tsc 0 · eslint 0 · check 0 · clean build 0
+- [x] Browser, local prod build + stub, fictional sheet: hourly Hannah Rees 2,022.57 + 156.43 + 29.45 + 0.00 = 2208.45; salaried Boo Prestwich (Salary 2,500.00, Basic blank) 2500 + 113.12 = 2613.12; Front Desk untouched; totals row 5,622.57 → 5921.57 = new sum; chips 2 matched · 29 with a bonus but no payroll row · 2 payroll rows with no bonus · totals row updated; 390: no page overflow, card 343 px - scratchpad/evidence/step3-salary-1440.png, step3-salary-390.png
+- [ ] Live: Hemant re-runs his sheet
+
 ## Not built, deliberately
 - Preserving "£" / thousands separators in rewritten wage cells (Excel reformats on open; the value is what matters).
 - Updating a totals row that did not already equal the sum (guessing at a footer is how a wrong number ships).
