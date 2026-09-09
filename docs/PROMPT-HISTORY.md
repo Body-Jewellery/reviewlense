@@ -427,3 +427,182 @@ this calender design looks shit, its not eye pleasing and modern ui, fic it
 ```text
 I want you to give me all the user prompt i have given in this project, give me docx just the prompt.
 ```
+
+
+---
+
+## Part 2 — APR, the payroll section, and the rename (07–09 Sep 2026)
+
+Prompts 53–58 were given in the separate **APR** project (`C:\Users\HemantWBJ\APR`, repo `moose9200/apr`), the standalone payroll tool that was later folded into this app as the admin-only **Payroll calculation** section (v0.2.0). Prompts 59 onwards were given in the same APR session on 09 Sep 2026 and drove the port, v0.2.1 (members may sync) and v0.3.0 (rename to Sentilense). Verbatim, in order; "(screenshot)" marks a message that carried an image.
+
+### 53
+
+```text
+I have got a shopify store where i have two hosted reports mentioned in the links.txt and csv also exists, i want to calculate 1% of net sales from ops  commision file, and 1% of Influencer Discount from Sales by Staff Member - 2026-05-01 - 2026-05-31, this value will be in negative but do not care about it consider its a positive amount only,
+so the idea is to have a system which have a dashboard where through shopify it pulls these two reports calculate 1%. amd add the amount in their final wedges,
+one additional amount that needs to be added by number of times that perticuler artist is being mentioned, which can be pulled through reviewlense project,
+let system user select the timeline and do the calculation accordiglt,
+
+system must perform below function
+1. fetch 3 reports and calculate values [ 2 from shopify and 1 from reviewlense] and let user to specify timeframe for all three reports
+
+2, ask to upload the csv for payroll and add those extra bonuses and recalculate the payroll and update the sheet,
+
+, dont assume anything ask if you need any detail/data
+```
+
+### 54
+
+```text
+Payroll CSV sample — will uploaed later
+£ per mention — 5-star only
+Shopify token — custom app exists on tish-lyon-studios? give me step by step to achive the same.
+ReviewLens login — i can create the login and paste credentials,
+Timeframe — one shared range for all 3 
+Hosting/users — Railway + password login like ReviewLens.
+
+do a deep research create the detailed architecture specs it get it approved before start implementing
+```
+
+### 55 (screenshot: the "Most mentioned artists" panel)
+
+```text
+this is the section from the reviewlense needs the data pulling from;
+```
+
+### 56 (screenshot: Shopify Dev Dashboard "Create version" form)
+
+```text
+is that alright ?
+```
+
+### 57 (screenshot: Shopify admin "App development" page)
+
+```text
+Store plan tier : Plus
+Any app already listed under "Legacy custom apps"?: analyse screenshot
+OK to add /api/mentions to ReviewLens and deploy? : yes
+Payroll output: append bonus columns (default) or overwrite wages : append bonus create new column for final wadge,
+```
+
+### 58
+
+```text
+Release (top right). You should see the new version marked Active, replacing auto-payroll-1.
+Home → Install app → tish-lyon-studios → Install, even if already installed. Docs: scope updates "aren't applied automatically to the stores your app is installed on". Shopify staff fix = release, then Install app again. You should see the store listed under Installs with the new version.
+
+
+
+give me step by step with links
+```
+
+### 59
+
+```text
+show me the demo
+show me the demo
+```
+
+### 60 (screenshot: the ReviewLens sidebar)
+
+```text
+instead of a new dashboard, can you integrate this APR dashboard as a new section here in the dashboard aboe all review call it Payroll calculation just for admins, in the reviewlense system and release it as a new version,also make sure it leverage all the features availble on review lense like synonyms for name etc,
+also tell me going forward where to develop the prject, here on APR or on their reviewlense, do not make any code change just give me plan and spec now
+```
+
+### 61
+
+```text
+give me summary
+```
+
+### 62
+
+```text
+Nav position: Top
+Delete GET /api/mentions after the port, or keep : do a research follow best practice
+Archive or delete the apr repo? archive
+Dark mode in v0.2.0 : keep the exact same ui/ux as review lense 
+
+make sure you you release a new version so in case of any issue atlease we have review lense unaffected working fine,
+
+also tell me the mechanism of pulling data from Reviewlense to APR
+```
+
+### 63
+
+```text
+i have setup api in apr env file, do i need to copy that over somwehere else or shall i set the key in railway itself?
+```
+
+### 64
+
+```text
+what if i directly set these variables in railway only instead in .env file ?
+```
+
+### 65
+
+```text
+id or secret which one starts with shpss?
+```
+
+### 66
+
+```text
+I have updated shopify crtedentials in railway, and deplyoed as well
+```
+
+### 67
+
+```text
+i want all the user to be able to sync reviews not just the admin
+```
+
+### 68
+
+```text
+Can you Rename the entire project and relevent files from ReviewLense to Sentilense everywher  and then push it as a new project  on github make sure you migrate everything and its all working, rename it on railway sections where it requires
+```
+
+### 69
+
+```text
+railway dashboard is open on my tech@wbj.team google browser i want you to tell these below steps with screenshot so that there is no way of messing things up
+
+Project canvas → Settings (top right) → General → name Sentilense.
+Service → Settings → service name → sentilense (unverified field location).
+Service → Settings → Service Source → Connect Repo → moose9200/Sentilense, branch main. You should see a new deployment start.
+Variables → CRON_SECRET = output of wallet get CRON_SECRET (rotated) → Deploy. Until then the new repo's nightly sync gets 401 (no spend); the old repo's keeps working.
+Domain: keep reviewlens-production-be04.up.railway.app or add a custom domain under Settings → Networking → Public Networking (+ Custom Domain); generated subdomains can't be edited per the docs I fetched. Tell me the final URL and I update SENTILENSE_URL.
+```
+
+### 70 (screenshot: the Railway service Settings page)
+
+```text
+do not fucking use theis random browser its already there
+```
+
+### 71
+
+```text
+can i rename the link as well?
+```
+
+### 72
+
+```text
+i think its all done, prtoduct says sentilense, one thing i need to understand going forward how would i make the changes in the project and update the project, give me step by step guide
+```
+
+### 73
+
+```text
+I have opened the sentilense folder in the vs code, can you write me a prompt for claude fable 5.1 so that it would do all the checks before i start building, and do the needful if needed.
+```
+
+### 74
+
+```text
+Also make sure the new sentilense brings all the project context including prompts i have given to APR as well Review lense
+```

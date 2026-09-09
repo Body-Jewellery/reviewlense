@@ -12,7 +12,9 @@ Europe/London, and what is still open.
 
 `docs/PROMPT-HISTORY.md` holds every instruction from the build, verbatim and in
 order. Read it when you need the reasoning behind a specific past change; it is
-long, so do not load it wholesale unless the question calls for it.
+long, so do not load it wholesale unless the question calls for it. Part 2 of it
+(prompts 53 onwards) covers the payroll section and the rename; `docs/apr/` holds
+the standalone APR spec, ledger and README that the payroll section grew out of.
 
 ## Before you claim anything works
 

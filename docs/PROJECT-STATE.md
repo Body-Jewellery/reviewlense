@@ -122,7 +122,9 @@ range it pays each Shopify staff member 1% of POS net sales + 1% of the
 `influencer100` discounts they gave + a rate per five-star review naming their
 roster artist, then appends those columns and a **Final wage** to the payroll
 CSV. It started as a separate app (`apr`, archived) and was folded in so that
-identity has one home.
+identity has one home. Its spec, preflight ledger and README, and the spec for
+the port, are kept verbatim under `docs/apr/`; every instruction given for it is
+in `docs/PROMPT-HISTORY.md` Part 2.
 
 - **Shopify** is read through ShopifyQL (`shopifyqlQuery`, API 2026-07, scope
   `read_reports`) with a Dev Dashboard custom app's client credentials; tokens
