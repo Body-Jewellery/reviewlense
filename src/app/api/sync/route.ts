@@ -8,10 +8,10 @@ import type { ReviewSource, StoredLocation, StoredReview } from "@/lib/store";
 import { sentimentFor, topicsFor } from "@/lib/review-classify";
 import { deriveReviews } from "@/lib/derive";
 import { BUSINESS_NAME, branchName, formatDate, initialsFor, toneFor } from "@/lib/branches";
-import { checkGate, estimatedCost, isDeployed, readLedger, recordRun, reviewsStartDate, writeLedger } from "@/lib/sync-budget";
+import { backfillMaxReviews, checkGate, estimatedCost, isDeployed, readLedger, recordRun, reviewsStartDate, writeLedger } from "@/lib/sync-budget";
 import { branchPlaceIds } from "@/lib/branches";
 import type { UsageLedger } from "@/lib/sync-budget";
-import { fetchApifyReviews } from "@/lib/apify";
+import { branchesWithoutReviews, fetchApifyReviews } from "@/lib/apify";
 import { fetchPlacesReviews } from "@/lib/places";
 import { demoData } from "@/lib/demo";
 
@@ -279,7 +279,15 @@ export async function POST(request: Request) {
   // spend rather than after. maxReviews is per place, so it multiplies.
   const branchCount = (branch ? branchPlaceIds().filter(([name]) => name.toLowerCase() === branch.toLowerCase()) : branchPlaceIds()).length;
   const perPlace = full ? Number(process.env.APIFY_BACKFILL_MAX) || 5000 : Number(process.env.APIFY_MAX_REVIEWS) || 50;
-  const projectedReviews = branchCount * perPlace;
+  // A routine run also pulls the full history of any studio no sync has fetched
+  // yet (added in Settings since the last run). Only when the window is
+  // incremental: with no lastSuccessAt the main run is already full history.
+  const held = readWorkspace();
+  const newBranches = !full && !branch && held.source === "apify" && held.reviews.length && readLedger().lastSuccessAt
+    ? branchesWithoutReviews(branchPlaceIds(), held.reviews)
+    : [];
+  // Charged up front like the main run, so the budget gate sees the whole spend.
+  const projectedReviews = branchCount * perPlace + newBranches.length * backfillMaxReviews();
 
   const gate = checkGate({ force: full || params.get("force") === "1", projectedReviews });
   if (!gate.allowed) {
@@ -313,32 +321,51 @@ export async function POST(request: Request) {
   writeLedger({ ...gate.ledger, lastRunAt: new Date().toISOString() });
 
   const startDate = full ? null : reviewsStartDate(gate.ledger);
-  const window = startDate ? `reviews since ${startDate}` : "full history";
-  let apify;
+  const window = startDate
+    ? `reviews since ${startDate}${newBranches.length ? `; full history for ${newBranches.join(", ")}` : ""}`
+    : "full history";
+  const runs: NonNullable<Awaited<ReturnType<typeof fetchApifyReviews>>>[] = [];
   try {
-    apify = await fetchApifyReviews({
+    const main = await fetchApifyReviews({
       startDate,
       maxReviews: full ? perPlace : undefined,
       onlyBranch: branch,
     });
+    if (main) runs.push(main);
+    // Second paid run, same lock: the new studios' whole history, one actor run for all of them.
+    if (main && newBranches.length) {
+      const backfill = await fetchApifyReviews({ startDate: null, maxReviews: backfillMaxReviews(), onlyBranches: newBranches });
+      if (backfill) runs.push(backfill);
+    }
   } finally {
     paidRunInFlight = null;
   }
 
-  if (apify) {
+  if (runs.length) {
     const before = readWorkspace();
     const known = new Set(before.source === "apify" ? before.reviews.map((review) => review.id) : []);
-    const newReviews = apify.reviews.filter((review) => !known.has(review.id)).length;
     // Re-read the ledger: a run that raced this one has updated it since the
     // gate, and merging into the stale snapshot would under-count the spend.
     // Pass Apify's own figures: charge the budget for what it processed, and
     // keep the real dollar cost rather than re-deriving it from a static rate.
-    const ledger = recordRun(readLedger(), apify.fetched, newReviews, new Date(), {
-      billedUsd: apify.billedUsd,
-      billedItems: apify.billedItems,
-    });
+    // One ledger entry per actor run, so each carries its own billed figure.
+    let ledger = readLedger();
+    for (const run of runs) {
+      const fresh = run.reviews.filter((review) => !known.has(review.id)).length;
+      ledger = recordRun(ledger, run.fetched, fresh, new Date(), { billedUsd: run.billedUsd, billedItems: run.billedItems });
+      for (const review of run.reviews) known.add(review.id);
+    }
     writeLedger(ledger);
     const usage = usageSummary(ledger);
+    const apify = {
+      reviews: runs.flatMap((run) => run.reviews),
+      locations: mergeLocations(runs[0].locations, runs.slice(1).flatMap((run) => run.locations)),
+      errors: runs.flatMap((run) => run.errors),
+      fetched: runs.reduce((sum, run) => sum + run.fetched, 0),
+    };
+    // Distinct ids: a recent review at a new studio can come back in both runs.
+    const storedIds = new Set(before.source === "apify" ? before.reviews.map((review) => review.id) : []);
+    const newReviews = new Set(apify.reviews.map((review) => review.id).filter((id) => !storedIds.has(id))).size;
 
     if (apify.errors.length && !apify.reviews.length) {
       return NextResponse.json({ error: apify.errors.join(" "), window, usage }, { status: 502 });

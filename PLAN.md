@@ -458,3 +458,17 @@ Hemant: "you figure it out". From his row: Rate 13.50 x Hours 149.82 = 2,022.57 
 ## Not built, deliberately
 - Preserving "£" / thousands separators in rewritten wage cells (Excel reformats on open; the value is what matters).
 - Updating a totals row that did not already equal the sum (guessing at a footer is how a wrong number ships).
+
+---
+
+# New studio backfills itself on the next sync — v0.3.6 (02 Oct 2026)
+
+Hemant added Leicester (Place ID ChIJucCSdgBhd0gRtRfhZcIQSEM, panel 11104711654550492780) and it showed no reviews. Diagnosis (Verified): adding a studio never fetches (by design); the last 8 nightly ticks were HTTP 425 (SYNC_MIN_INTERVAL_HOURS 168); and a routine sync uses one window for every studio, `reviews since lastSuccessAt - 48h`, so a new studio's history is never asked for. Only Refresh replies did it, and that refetches every studio. Hemant: "fix it".
+
+- [x] `branchesWithoutReviews()` (src/lib/apify.ts): a configured studio with no stored review by name or by Place ID in the Maps link - self-check: Leicester flagged, Oxford covered via place id under a different title, case-insensitive
+- [x] `fetchApifyReviews({ onlyBranches })` - self-check with stubbed fetch: request body placeIds [Leicester], no reviewsStartDate, maxReviews 5000
+- [x] Sync route: routine run (not full, no branch, apify store non-empty, lastSuccessAt set) adds `newBranches x backfillMaxReviews()` to projectedReviews before checkGate, then one extra full-history run for those studios under the same lock; one recordRun per actor run; new-review count deduped across runs - source asserts in the self-check
+- [x] End to end, local prod build, Apify answered in-process by a preloaded fetch mock (no network, no spend), scratch store with Oxford + Liverpool reviews and lastSuccessAt 22 Sep: cron POST → HTTP 200, window "reviews since 2026-09-20; full history for Leicester", Apify calls [{3 place ids, since 2026-09-20, max 50}, {Leicester only, no date floor, max 5000}], store Oxford 2 · Liverpool 1 · Leicester 3 (incl. a 2025 review), ledger runs 3→5 with history [3, 1]; second sync → exactly 1 Apify call (routine), no repeat backfill
+- [x] Add-studio toast now says reviews arrive with the next sync (Sync now or the weekly run) - browser 1440 + 390 (toast 12-363 px of 375, no page overflow) - scratchpad/evidence/toast-1440.png, toast-390.png
+- [x] Gate: tsc 0 · eslint 0 · check 0 ("selfcheck OK") · clean build 0
+- [ ] Live: Hemant presses Sync now; Leicester shows its review count in the sidebar

@@ -1111,8 +1111,9 @@ export default function Dashboard({ user }: { user: AppUser }) {
       setNewStudio({ panelUrl: "", placeId: "", name: "" });
       // The sidebar row and the filter come from /api/data; the reviews come
       // from a sync, which is a paid run and stays the owner's separate click.
+      // Since v0.3.6 the next sync pulls a studio with no reviews in full.
       await loadData();
-      setToast(`${added} added. It has no reviews until you press Refresh replies.`);
+      setToast(`${added} added. Its reviews arrive with the next sync: press Sync now, or wait for the weekly run.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "The studio could not be added.");
     } finally {

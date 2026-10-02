@@ -215,6 +215,22 @@ export function mapItems(branches: Array<[string, string]>, items: ApifyItem[]):
 }
 
 /**
+ * Configured branches with no stored review yet - a studio added in Settings
+ * that no sync has fetched. A routine sync only asks for reviews newer than the
+ * last success, so without this a new studio's back catalogue is never pulled
+ * (Leicester, 02 Oct 2026). Matched on the branch name AND on the Place ID that
+ * every stored review carries in its Maps link (`query_place_id=`), so a review
+ * filed under the listing's own title still counts for its branch.
+ */
+export function branchesWithoutReviews(branches: Array<[string, string]>, reviews: Array<{ studio: string; googleMapsUrl?: string }>): string[] {
+  const studios = new Set(reviews.map((review) => review.studio.toLowerCase()));
+  const urls = reviews.map((review) => review.googleMapsUrl || "");
+  return branches
+    .filter(([name, placeId]) => !studios.has(name.toLowerCase()) && !(placeId && urls.some((url) => url.includes(placeId))))
+    .map(([name]) => name);
+}
+
+/**
  * One actor run covering every branch.
  *
  * `startDate` is the cost lever. Apify bills per returned review, so a routine
@@ -226,6 +242,8 @@ export async function fetchApifyReviews(options: {
   startDate?: string | null;
   maxReviews?: number;
   onlyBranch?: string;
+  /** Several branches by name; used for the first full pull of newly added studios. */
+  onlyBranches?: string[];
 } = {}): Promise<ApifyResult | null> {
   const token = process.env.APIFY_TOKEN;
   const all = branchPlaceIds();
@@ -236,11 +254,12 @@ export async function fetchApifyReviews(options: {
     return { reviews: [], locations: [], fetched: 0, errors: [`PLACE_IDS points more than one branch at ${duplicate}. Each branch needs its own place id.`] };
   }
 
-  const branches = options.onlyBranch
-    ? all.filter(([branch]) => branch.toLowerCase() === options.onlyBranch!.toLowerCase())
-    : all;
+  const wanted = options.onlyBranches?.length
+    ? new Set(options.onlyBranches.map((name) => name.toLowerCase()))
+    : options.onlyBranch ? new Set([options.onlyBranch.toLowerCase()]) : null;
+  const branches = wanted ? all.filter(([branch]) => wanted.has(branch.toLowerCase())) : all;
   if (!branches.length) {
-    return { reviews: [], locations: [], fetched: 0, errors: [`No branch named ${options.onlyBranch} in PLACE_IDS.`] };
+    return { reviews: [], locations: [], fetched: 0, errors: [`No branch named ${options.onlyBranches?.join(", ") || options.onlyBranch} in PLACE_IDS.`] };
   }
 
   const input: Record<string, unknown> = {

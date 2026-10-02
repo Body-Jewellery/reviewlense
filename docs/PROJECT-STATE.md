@@ -45,6 +45,14 @@ stored data with a weaker source.
   returned, so asking for the full history every time was the entire cost
   problem. `sync-usage.json` on the volume holds `lastSuccessAt`; **lose that
   file and every sync refetches all 479 reviews and bills for them**.
+- **A new studio backfills itself on the next sync (v0.3.6, 02 Oct 2026).** A
+  routine sync asks every studio only for reviews since the last success, so a
+  studio added in Settings never got its back catalogue (Leicester). Now a
+  routine run also does one full-history run for any configured studio with no
+  stored review (matched by name or by the Place ID in each review's Maps link).
+  Its ceiling is charged to the projected-size gate up front, both runs share the
+  one-paid-run lock, and each gets its own ledger entry. Saving a studio still
+  never spends; the pull waits for Sync now or the weekly tick.
 - **Cost gates are server side**, not in the client, so they apply to the
   scheduled job, a dashboard click and a stray request alike: `SYNC_PAUSED`,
   `APIFY_MONTHLY_REVIEW_BUDGET`, `SYNC_MIN_INTERVAL_HOURS` (default 168).

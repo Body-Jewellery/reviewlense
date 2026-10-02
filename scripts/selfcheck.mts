@@ -8,7 +8,7 @@ import path from "node:path";
 import { canReplace, mergeReviews, sourceRank } from "../src/lib/store";
 import type { StoredReview } from "../src/lib/store";
 import { branchName, branchPlaceIds, duplicatePlaceId, initialsFor, toneFor } from "../src/lib/branches";
-import { mapItems } from "../src/lib/apify";
+import { branchesWithoutReviews, fetchApifyReviews, mapItems } from "../src/lib/apify";
 import { sentimentFor, sentimentSignals, topicsFor } from "../src/lib/review-classify";
 import { checkGate, emptyLedger, estimatedCost, monthKey, readLedger, recordRun, reviewsStartDate, writeLedger } from "../src/lib/sync-budget";
 import { formatDate, monthKeyFor, zoneOffsetMs, zonedDayEnd, zonedDayStart } from "../src/lib/time";
@@ -82,6 +82,53 @@ process.env.PLACE_IDS = "{not json";
 assert.deepEqual(branchPlaceIds(), [], "malformed config must degrade, not throw");
 process.env.PLACE_IDS = JSON.stringify({ Liverpool: LIVERPOOL, Trafford: "" });
 assert.deepEqual(branchPlaceIds(), [["Liverpool", LIVERPOOL]], "blank place ids are dropped");
+
+// A studio added in Settings has no reviews until a sync pulls its full history
+// (Leicester, 02 Oct 2026: routine syncs only ask for reviews newer than the last
+// success, so its back catalogue was never fetched).
+{
+  const LEICESTER = "ChIJucCSdgBhd0gRtRfhZcIQSEM";
+  const branches: Array<[string, string]> = [["Liverpool", LIVERPOOL], ["Oxford Street", OXFORD], ["Leicester", LEICESTER]];
+  const held = [
+    { studio: "Liverpool", googleMapsUrl: "" },
+    // Filed under the listing's own title, but the Maps link carries Oxford's place id: still covered.
+    { studio: "John Lewis Oxford Street", googleMapsUrl: `https://www.google.com/maps/search/?api=1&query_place_id=${OXFORD}` },
+  ];
+  assert.deepEqual(branchesWithoutReviews(branches, held), ["Leicester"], "only the studio no sync has fetched is new");
+  assert.deepEqual(branchesWithoutReviews(branches, [{ studio: "leicester" }, ...held]), [], "name match ignores case");
+  assert.deepEqual(branchesWithoutReviews([], held), [], "no branches, nothing to backfill");
+
+  // The second paid run asks for exactly the new studios, with no date floor and the backfill ceiling.
+  const realFetch = globalThis.fetch;
+  const priorToken = process.env.APIFY_TOKEN;
+  const priorIds = process.env.PLACE_IDS;
+  const bodies: Record<string, unknown>[] = [];
+  process.env.APIFY_TOKEN = "selfcheck-token";
+  process.env.PLACE_IDS = JSON.stringify(Object.fromEntries(branches));
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    if (String(url).includes("run-sync-get-dataset-items")) {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    return new Response(JSON.stringify({ data: { items: [] } }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    await fetchApifyReviews({ startDate: null, maxReviews: 5000, onlyBranches: ["Leicester"] });
+    assert.deepEqual(bodies[0]?.placeIds, [LEICESTER], "only Leicester's place id is sent");
+    assert.equal("reviewsStartDate" in (bodies[0] ?? {}), false, "full history: no date floor");
+    assert.equal(bodies[0]?.maxReviews, 5000, "the backfill ceiling, not the routine 50");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (priorToken === undefined) delete process.env.APIFY_TOKEN; else process.env.APIFY_TOKEN = priorToken;
+    if (priorIds === undefined) delete process.env.PLACE_IDS; else process.env.PLACE_IDS = priorIds;
+  }
+
+  // The route charges the backfill to the budget gate up front and only adds it to an incremental run.
+  const route = fs.readFileSync(new URL("../src/app/api/sync/route.ts", import.meta.url), "utf8");
+  assert.match(route, /projectedReviews = branchCount \* perPlace \+ newBranches\.length \* backfillMaxReviews\(\)/, "the new studios' ceiling is in the projection the budget gate sees");
+  assert.match(route, /!full && !branch && held\.source === "apify" && held\.reviews\.length && readLedger\(\)\.lastSuccessAt/, "never on a first sync or an explicit backfill, which are already full history");
+  assert.match(route, /fetchApifyReviews\(\{ startDate: null, maxReviews: backfillMaxReviews\(\), onlyBranches: newBranches \}\)/, "one full-history run for the new studios");
+}
 
 // Every studio sits inside a John Lewis store, so pointing two branches at one
 // listing is an easy mistake. It must fail loudly, not mislabel reviews.
